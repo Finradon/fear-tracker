@@ -38,6 +38,12 @@ export default class FearTrackerPreferences extends ExtensionPreferences {
         settings.bind('max-fear', maxRow, 'value', Gio.SettingsBindFlags.DEFAULT);
         fearGroup.add(maxRow);
 
+        const playersRow = Adw.SpinRow.new_with_range(1, 12, 1);
+        playersRow.title = 'Players';
+        playersRow.subtitle = 'A long rest gives 1d4 + this many Fear';
+        settings.bind('player-count', playersRow, 'value', Gio.SettingsBindFlags.DEFAULT);
+        fearGroup.add(playersRow);
+
         const osdRow = new Adw.SwitchRow({
             title: 'On-screen popup',
             subtitle: 'Briefly show the new value when a shortcut is used',

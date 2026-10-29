@@ -21,8 +21,9 @@ countdowns are gold. A countdown that reaches 0 bursts and stays lit until you d
 
 **Features**
 
-- GNOME Shell extension with a `Fear N` top-bar button. Its menu has −, + and Reset buttons, a
-  grid to set an exact value, and preferences.
+- GNOME Shell extension with a `Fear N` top-bar button. Its menu has −, + and Reset buttons,
+  Short Rest and Long Rest buttons that roll Fear for you, a grid to set an exact value, and
+  preferences.
 - Global keyboard shortcuts with an on-screen confirmation. The shortcuts are configurable.
 - A configurable maximum (default 12). The value persists across restarts.
 - Up to 3 named countdowns at a time, each either a consequence or a progress countdown. You
@@ -154,9 +155,16 @@ These shortcuts don't clash with GNOME's defaults, and they work on any keyboard
 You can also click the top-bar button to use the menu. **Preferences** (in the menu, or
 `gnome-extensions prefs fear-tracker@local`) let you set:
 - the maximum Fear (1–30),
+- the number of players (1–12, default 4), used by the long rest roll,
 - whether the on-screen popup appears,
 - the shortcuts: click a row, then press the new combination. Esc cancels and Backspace
   disables the shortcut.
+
+### Rests
+
+**Short Rest** adds 1d4 Fear and **Long Rest** adds 1d4 + the number of players. The extension
+rolls the die, and a line below the buttons shows the roll and how much Fear was added. Fear
+never goes above the maximum.
 
 ### Countdowns
 

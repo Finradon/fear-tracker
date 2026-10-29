@@ -31,8 +31,9 @@ function contentItem() {
 const FearIndicator = GObject.registerClass(
 class FearIndicator extends PanelMenu.Button {
     /**
-     * @param {object} actions - {step(delta), set(value), reset(), openPrefs(),
-     *   addCountdown(name, start, kind), stepCountdown(id, delta), removeCountdown(id)}
+     * @param {object} actions - {step(delta), set(value), reset(), shortRest(), longRest(),
+     *   openPrefs(), addCountdown(name, start, kind), stepCountdown(id, delta),
+     *   removeCountdown(id)}
      */
     _init(actions) {
         super._init(0.5, 'Fear Tracker');
@@ -79,6 +80,23 @@ class FearIndicator extends PanelMenu.Button {
             'Reset Fear to 0', () => this._actions.reset()));
         controls.add_child(controlBox);
         this.menu.addMenuItem(controls);
+
+        const rests = contentItem();
+        const restBox = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+            style_class: 'fear-tracker-rests',
+        });
+        const restButtons = new St.BoxLayout({x_expand: true, style_class: 'fear-tracker-controls'});
+        restButtons.add_child(this._makeButton({label: 'Short Rest'},
+            'Short rest: gain 1d4 Fear', () => this._actions.shortRest()));
+        restButtons.add_child(this._makeButton({label: 'Long Rest'},
+            'Long rest: gain 1d4 + players Fear', () => this._actions.longRest()));
+        restBox.add_child(restButtons);
+        this._restResult = new St.Label({style_class: 'fear-tracker-note', visible: false});
+        restBox.add_child(this._restResult);
+        rests.add_child(restBox);
+        this.menu.addMenuItem(rests);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('Set value'));
 
@@ -220,6 +238,11 @@ class FearIndicator extends PanelMenu.Button {
         this._updateCountdowns(countdowns);
     }
 
+    showRestResult(text) {
+        this._restResult.text = text;
+        this._restResult.visible = true;
+    }
+
     _updateCountdowns(countdowns) {
         this._countdowns = countdowns;
         const full = countdowns.length >= MAX_COUNTDOWNS;
@@ -332,6 +355,8 @@ export default class FearTrackerExtension extends Extension {
             step: delta => this._step(delta, false),
             set: value => this._set(value, false),
             reset: () => this._set(0, false),
+            shortRest: () => this._rest(false),
+            longRest: () => this._rest(true),
             openPrefs: () => this.openPreferences(),
             addCountdown: (name, start, kind) => this._addCountdown(name, start, kind),
             stepCountdown: (id, delta) => this._stepCountdown(id, delta),
@@ -400,6 +425,21 @@ export default class FearTrackerExtension extends Extension {
 
     _set(value, fromShortcut) {
         this._apply(value, this._max, fromShortcut);
+    }
+
+    // Daggerheart: the GM gains 1d4 Fear on a short rest and 1d4 + the
+    // number of players on a long rest.
+    _rest(long) {
+        const roll = GLib.random_int_range(1, 5);
+        const players = long ? this._settings.get_int('player-count') : 0;
+        const before = this._fear;
+        this._set(before + roll + players, false);
+
+        const gained = this._fear - before;
+        const dice = long ? `1d4 (${roll}) + ${players} players` : `1d4 (${roll})`;
+        const capped = gained < roll + players ? ', capped at max' : '';
+        this._indicator.showRestResult(
+            `${long ? 'Long' : 'Short'} rest: ${dice} → +${gained} Fear${capped}`);
     }
 
     _addCountdown(name, start, kind) {

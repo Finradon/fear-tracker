@@ -19,6 +19,11 @@
       <default>12</default>
       <summary>Maximum Fear</summary>
     </key>
+    <key name="player-count" type="i">
+      <range min="1" max="12"/>
+      <default>4</default>
+      <summary>Number of players, added to the long rest Fear roll</summary>
+    </key>
     <key name="show-osd" type="b">
       <default>true</default>
       <summary>Show an on-screen popup when Fear changes via shortcut</summary>
