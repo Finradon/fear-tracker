@@ -414,7 +414,12 @@
       layoutPips(max);
     }
     const prev = shownFear ? Math.min(shownFear.fear, max) : fear;
-    pips.forEach((pip, i) => pip.classList.toggle('on', i < fear));
+    pips.forEach((pip, i) => {
+      pip.classList.toggle('on', i < fear);
+      // The ignite animation holds the lit look (fill-mode both), so unlit pips drop it.
+      if (i >= fear)
+        pip.classList.remove('ignite');
+    });
     if (shownFear && motion && fear > prev) {
       for (let i = prev; i < fear; i++) {
         pips[i].style.setProperty('--d', `${(i - prev) * STAGGER_MS}ms`);
@@ -428,6 +433,11 @@
     $('fearPanel').setAttribute('aria-label', `Fear ${fear} of ${max}`);
     shownFear = {fear, max};
   }
+
+  pipsEl.addEventListener('animationend', e => {
+    if (e.animationName === 'ignite')
+      e.target.closest('.pip')?.classList.remove('ignite');
+  });
 
   window.matchMedia('(orientation: landscape)').addEventListener('change', () => {
     if (shownFear)
