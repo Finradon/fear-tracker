@@ -2,10 +2,13 @@ UUID := fear-tracker@local
 EXT := extension/$(UUID)
 PORT ?= 8765
 
-.PHONY: help serve install install-service uninstall schemas demo test check pack clean
+.PHONY: help serve start stop restart install install-service uninstall schemas demo test check pack clean
 
 help:
 	@echo "make serve            run the overlay server in the foreground (PORT=$(PORT))"
+	@echo "make start            start the extension and the overlay service (after Quit)"
+	@echo "make stop             the same as Quit in the menu: stop both"
+	@echo "make restart          stop, then start (also restarts the server after updates)"
 	@echo "make install          install the GNOME extension (symlink)"
 	@echo "make install-service  install the extension + systemd user service"
 	@echo "make uninstall        remove both (state in ~/.config/fear-tracker is kept)"
@@ -16,6 +19,16 @@ help:
 
 serve:
 	python3 server/fear_server.py --port $(PORT)
+
+start:
+	gnome-extensions enable $(UUID)
+	systemctl --user start fear-overlay.service
+
+stop:
+	-systemctl --user stop fear-overlay.service
+	gnome-extensions disable $(UUID)
+
+restart: stop start
 
 install:
 	scripts/install.sh
@@ -42,7 +55,7 @@ check: test schemas
 	else echo "node not found, skipping JS syntax check"; fi
 
 pack: schemas
-	gnome-extensions pack --force --extra-source=state.js --extra-source=icons $(EXT) -o .
+	gnome-extensions pack --force --extra-source=state.js --extra-source=table.js --extra-source=icons $(EXT) -o .
 
 clean:
 	rm -f $(EXT)/schemas/gschemas.compiled $(UUID).shell-extension.zip

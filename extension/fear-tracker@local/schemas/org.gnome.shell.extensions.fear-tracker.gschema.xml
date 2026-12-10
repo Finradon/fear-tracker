@@ -24,6 +24,15 @@
       <default>4</default>
       <summary>Number of players, added to the long rest Fear roll</summary>
     </key>
+    <key name="table-view" type="b">
+      <default>false</default>
+      <summary>Share the table view (Fear and countdowns) on the local network</summary>
+    </key>
+    <key name="table-port" type="i">
+      <range min="1024" max="65535"/>
+      <default>8766</default>
+      <summary>Port for the table view</summary>
+    </key>
     <key name="show-osd" type="b">
       <default>true</default>
       <summary>Show an on-screen popup when Fear changes via shortcut</summary>

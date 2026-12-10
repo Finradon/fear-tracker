@@ -84,6 +84,7 @@ export class FearStore {
             GLib.build_filenamev([GLib.get_user_config_dir(), 'fear-tracker']));
         this._jsonFile = this._dir.get_child('fear.json');
         this._txtFile = this._dir.get_child('fear.txt');
+        this._tableFile = this._dir.get_child('table.json');
         this._encoder = new TextEncoder();
 
         this._pending = null;
@@ -122,6 +123,17 @@ export class FearStore {
         this._pending = {fear, max, updated: Date.now(), countdowns};
         if (!this._writing)
             this._flush().catch(e => console.error(`fear-tracker: write failed: ${e.message}`));
+    }
+
+    /**
+     * Mirror the table-view settings into table.json for the server.
+     *
+     * @param {boolean} enabled
+     * @param {number} port
+     */
+    saveTableConfig(enabled, port) {
+        this._writeAtomic(this._tableFile, `${JSON.stringify({enabled, port})}\n`)
+            .catch(e => console.error(`fear-tracker: table.json write failed: ${e.message}`));
     }
 
     async _flush() {

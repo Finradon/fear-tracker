@@ -14,6 +14,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {
     COUNTDOWN_LIMIT, FearStore, MAX_COUNTDOWNS, NAME_LIMIT, clamp, pipText,
 } from './state.js';
+import {tableUrl} from './table.js';
 
 const GRID_COLUMNS = 7;
 const FLASH_MS = 450;
@@ -32,8 +33,8 @@ const FearIndicator = GObject.registerClass(
 class FearIndicator extends PanelMenu.Button {
     /**
      * @param {object} actions - {step(delta), set(value), reset(), shortRest(), longRest(),
-     *   openPrefs(), addCountdown(name, start, kind), stepCountdown(id, delta),
-     *   removeCountdown(id)}
+     *   openPrefs(), quit(), tableUrl() (null while the table view is off),
+     *   addCountdown(name, start, kind), stepCountdown(id, delta), removeCountdown(id)}
      */
     _init(actions) {
         super._init(0.5, 'Fear Tracker');
@@ -116,7 +117,27 @@ class FearIndicator extends PanelMenu.Button {
         this._buildAddForm();
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        // Shows the address players open on their phone; clicking copies it.
+        this._tableItem = this.menu.addAction('Table view', () => {
+            if (this._tableUrl)
+                St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, this._tableUrl);
+        });
+        this._tableItem.add_style_class_name('fear-tracker-table');
+        this.refreshTableUrl();
+        this.menu.connect('open-state-changed', (_menu, open) => {
+            if (open)
+                this.refreshTableUrl();
+        });
         this.menu.addAction('Preferences', () => this._actions.openPrefs());
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this.menu.addAction('Quit Fear Tracker', () => this._actions.quit());
+    }
+
+    refreshTableUrl() {
+        this._tableUrl = this._actions.tableUrl();
+        this._tableItem.visible = this._tableUrl !== null;
+        if (this._tableUrl)
+            this._tableItem.label.text = `Table view: ${this._tableUrl.replace(/^http:\/\/|\/$/g, '')}`;
     }
 
     _buildAddForm() {
@@ -358,6 +379,9 @@ export default class FearTrackerExtension extends Extension {
             shortRest: () => this._rest(false),
             longRest: () => this._rest(true),
             openPrefs: () => this.openPreferences(),
+            quit: () => this._quit(),
+            tableUrl: () => (this._settings.get_boolean('table-view')
+                ? tableUrl(this._settings.get_int('table-port')) : null),
             addCountdown: (name, start, kind) => this._addCountdown(name, start, kind),
             stepCountdown: (id, delta) => this._stepCountdown(id, delta),
             removeCountdown: id => this._removeCountdown(id),
@@ -371,6 +395,9 @@ export default class FearTrackerExtension extends Extension {
             if (max !== this._max)
                 this._apply(this._fear, max, false);
         });
+        this._tableChangedIds = ['changed::table-view', 'changed::table-port'].map(signal =>
+            this._settings.connect(signal, () => this._syncTable()));
+        this._syncTable();
 
         for (const [name, handler] of Object.entries(KEYBINDINGS)) {
             Main.wm.addKeybinding(name, this._settings,
@@ -386,7 +413,12 @@ export default class FearTrackerExtension extends Extension {
         for (const name of Object.keys(KEYBINDINGS))
             Main.wm.removeKeybinding(name);
 
+        if (this._quitId) {
+            GLib.source_remove(this._quitId);
+            this._quitId = 0;
+        }
         this._settings.disconnect(this._settingsChangedId);
+        this._tableChangedIds.forEach(id => this._settings.disconnect(id));
         this._store.destroy();
         this._indicator.destroy();
 
@@ -394,6 +426,33 @@ export default class FearTrackerExtension extends Extension {
         this._store = null;
         this._indicator = null;
         this._osdIcon = null;
+    }
+
+    _syncTable() {
+        this._store.saveTableConfig(this._settings.get_boolean('table-view'),
+            this._settings.get_int('table-port'));
+        this._indicator.refreshTableUrl();
+    }
+
+    // Quit: stop the overlay server (if it runs as the systemd user service) and
+    // switch this extension off. The state is kept. To start again:
+    //   gnome-extensions enable fear-tracker@local && systemctl --user start fear-overlay
+    _quit() {
+        try {
+            Gio.Subprocess.new(['systemctl', '--user', 'stop', 'fear-overlay.service'],
+                Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
+        } catch (e) {
+            console.warn(`fear-tracker: could not stop the overlay server: ${e.message}`);
+        }
+        // Disable from an idle callback: disable() destroys the menu whose
+        // item is still handling this click.
+        if (!this._quitId) {
+            this._quitId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                this._quitId = 0;
+                Main.extensionManager.disableExtension(this.uuid);
+                return GLib.SOURCE_REMOVE;
+            });
+        }
     }
 
     async _loadInitial() {

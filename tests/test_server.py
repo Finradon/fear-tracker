@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -216,6 +217,132 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(res.status, 501)
 
 
+class TableConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_defaults_and_roundtrip(self):
+        self.assertEqual(fearstate.read_table_config(self.dir), {"enabled": False, "port": 8766})
+        fearstate.write_table_config(self.dir, True, 9100)
+        self.assertEqual(fearstate.read_table_config(self.dir), {"enabled": True, "port": 9100})
+
+    def test_bad_values(self):
+        n = fearstate.normalize_table_config
+        self.assertEqual(n(None), {"enabled": False, "port": 8766})
+        self.assertEqual(n({"enabled": 1, "port": 80}), {"enabled": False, "port": 8766})
+        self.assertEqual(n({"enabled": True, "port": True}), {"enabled": True, "port": 8766})
+        (self.dir / "table.json").write_text("{oops")
+        self.assertFalse(fearstate.read_table_config(self.dir)["enabled"])
+
+
+def free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class TableViewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.port = free_port()
+        self.switch = fear_server.TableSwitch(self.dir, host="127.0.0.1")
+
+    def tearDown(self):
+        self.switch.stop()
+        self.tmp.cleanup()
+
+    def request(self, path, host="192.168.1.20", port=None):
+        conn = http.client.HTTPConnection("127.0.0.1", port or self.port, timeout=5)
+        conn.request("GET", path, headers={"Host": f"{host}:{self.port}"})
+        res = conn.getresponse()
+        body = res.read()
+        conn.close()
+        return res, body
+
+    def test_follows_config(self):
+        self.switch.sync()
+        self.assertIsNone(self.switch.server)
+        fearstate.write_table_config(self.dir, True, self.port)
+        self.switch.sync()
+        self.assertEqual(self.request("/table.html")[0].status, 200)
+        fearstate.write_table_config(self.dir, False, self.port)
+        self.switch.sync()
+        self.assertIsNone(self.switch.server)
+        with self.assertRaises(OSError):
+            self.request("/table.html")
+
+    def test_port_change_moves_listener(self):
+        fearstate.write_table_config(self.dir, True, self.port)
+        self.switch.sync()
+        other = free_port()
+        fearstate.write_table_config(self.dir, True, other)
+        self.switch.sync()
+        self.assertEqual(self.switch.port, other)
+        self.assertEqual(self.request("/state", port=other)[0].status, 200)
+
+    def test_watcher_thread(self):
+        with mock_poll(0.05):
+            self.switch.start()
+            fearstate.write_table_config(self.dir, True, self.port)
+            deadline = time.monotonic() + 3
+            while self.switch.port != self.port and time.monotonic() < deadline:
+                time.sleep(0.02)
+        self.assertEqual(self.switch.port, self.port)
+
+    def test_only_table_and_state(self):
+        fearstate.write_table_config(self.dir, True, self.port)
+        fearstate.write_state(self.dir, 3, 12)
+        self.switch.sync()
+        res, body = self.request("/table.html")
+        self.assertIn(b"<title>Fear Tracker</title>", body)
+        self.assertEqual(json.loads(self.request("/state")[1])["fear"], 3)
+        res, _ = self.request("/")
+        self.assertEqual((res.status, res.getheader("Location")), (302, "/table.html"))
+        res, _ = self.request("/?theme=frost")
+        self.assertEqual(res.getheader("Location"), "/table.html?theme=frost")
+        for path in ["/overlay.html", "/countdowns.html", "/../server/fear_server.py", "/x"]:
+            self.assertEqual(self.request(path)[0].status, 404, path)
+
+    def test_hosts(self):
+        import socket
+        fearstate.write_table_config(self.dir, True, self.port)
+        self.switch.sync()
+        name = socket.gethostname()
+        for host in ["192.168.1.20", "10.0.0.5", "localhost", name, f"{name}.local", "[fe80::1]"]:
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.request("GET", "/state", headers={"Host": host})
+            self.assertEqual(conn.getresponse().status, 200, host)
+            conn.close()
+        self.assertEqual(self.request("/state", host="evil.example")[0].status, 403)
+
+    def test_bind_failure_is_not_fatal(self):
+        import socket
+        with socket.socket() as blocker:
+            blocker.bind(("127.0.0.1", self.port))
+            blocker.listen()
+            fearstate.write_table_config(self.dir, True, self.port)
+            self.switch.sync()
+            self.assertIsNone(self.switch.server)
+
+
+class mock_poll:
+    def __init__(self, seconds):
+        self.seconds = seconds
+
+    def __enter__(self):
+        self.old = fear_server.TABLE_POLL_S
+        fear_server.TABLE_POLL_S = self.seconds
+
+    def __exit__(self, *exc):
+        fear_server.TABLE_POLL_S = self.old
+
+
 class SetFearCliTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -274,6 +401,12 @@ class SetFearCliTests(unittest.TestCase):
             self.run_cli("--tick", "9")
         self.run_cli("--clear-countdowns")
         self.assertEqual(self.state()["countdowns"], [])
+
+    def test_table_switch(self):
+        self.run_cli("--table", "on", "--table-port", "9100")
+        self.assertEqual(fearstate.read_table_config(self.dir), {"enabled": True, "port": 9100})
+        self.run_cli("--table", "off")
+        self.assertEqual(fearstate.read_table_config(self.dir), {"enabled": False, "port": 9100})
 
     def test_init_does_not_overwrite(self):
         self.run_cli("7")

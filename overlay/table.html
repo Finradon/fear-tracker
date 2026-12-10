@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="ember">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c0410">
+<title>Fear Tracker</title>
+<!--
+  Full-screen table view of Fear and countdowns, for a phone or tablet the players
+  can see at the table. Served to the local network when "Table view" is on.
+  Query params (all optional):
+    theme=ember|frost|blood   motion=0|1   poll=<ms>
+-->
+<style>
+  /* Theme colours: keep in sync with overlay.html. */
+  :root {
+    --core: #d946ef;
+    --hot: #ffe4ff;
+    --deep: #581c87;
+    --glow: rgba(217, 70, 239, 0.8);
+    --rim: rgba(205, 170, 235, 0.55);
+    --shell: rgba(20, 6, 30, 0.6);
+    --text: #f3e2ff;
+    --plate: rgba(12, 4, 18, 0.55);
+    --plate-edge: rgba(200, 120, 255, 0.22);
+    --bg: #0c0410;
+    --cols: 6;
+  }
+  [data-theme="frost"] {
+    --core: #38bdf8;
+    --hot: #ecfbff;
+    --deep: #1e3a8a;
+    --glow: rgba(56, 189, 248, 0.75);
+    --rim: rgba(175, 215, 245, 0.55);
+    --shell: rgba(4, 12, 26, 0.6);
+    --text: #e2f6ff;
+    --plate: rgba(4, 10, 22, 0.55);
+    --plate-edge: rgba(120, 200, 255, 0.22);
+    --bg: #040a16;
+  }
+  [data-theme="blood"] {
+    --core: #e11d48;
+    --hot: #ffe1e1;
+    --deep: #7f1d1d;
+    --glow: rgba(225, 29, 72, 0.75);
+    --rim: rgba(235, 175, 175, 0.5);
+    --shell: rgba(26, 4, 6, 0.6);
+    --text: #ffe4e4;
+    --plate: rgba(18, 4, 4, 0.55);
+    --plate-edge: rgba(255, 110, 110, 0.2);
+    --bg: #120404;
+  }
+  /* Progress countdowns are gold in every theme. */
+  .cd.progress {
+    --core: #f5b942;
+    --hot: #fff4d6;
+    --deep: #6b3f05;
+    --glow: rgba(245, 185, 66, 0.75);
+    --rim: rgba(245, 215, 150, 0.6);
+    --text: #fff0cf;
+    --plate-edge: rgba(245, 190, 90, 0.3);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--text);
+  }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    background:
+      radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--deep) 55%, transparent), transparent 70%),
+      var(--bg);
+    font-family: "Cinzel", "Cormorant SC", "Trajan Pro", "Palatino Linotype", "Book Antiqua",
+                 Palatino, "URW Palladio L", "Noto Serif", Georgia, serif;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+
+  .board {
+    display: flex;
+    flex-direction: column;
+    gap: 5vmin;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: max(5vmin, env(safe-area-inset-top)) max(5vmin, env(safe-area-inset-right))
+             max(5vmin, env(safe-area-inset-bottom)) max(5vmin, env(safe-area-inset-left));
+    opacity: 0;
+    transition: opacity 0.6s ease, filter 0.6s ease;
+  }
+  .board.ready { opacity: 1; }
+  @media (orientation: portrait) { .board { justify-content: center; } }
+  .board.stale { filter: grayscale(0.7) brightness(0.7); }
+
+  h2 {
+    margin: 0 0 3vmin;
+    font-size: clamp(0.9rem, 4.2vmin, 1.6rem);
+    font-weight: 600;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    opacity: 0.75;
+  }
+
+  /* ---- Fear ---- */
+  .fear {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4vmin;
+    padding: 5vmin 4vmin;
+    border-radius: 5vmin;
+    background: var(--plate);
+    box-shadow: inset 0 0 0 1px var(--plate-edge), 0 0 4vmin rgba(0, 0, 0, 0.4);
+  }
+  .fear-head {
+    display: flex;
+    align-items: baseline;
+    gap: 4vmin;
+    line-height: 1;
+  }
+  .fear-title {
+    font-size: clamp(1.4rem, 8vmin, 3.5rem);
+    font-weight: 600;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    text-shadow: 0 0 2vmin var(--glow);
+  }
+  .fear-count {
+    font-variant-numeric: tabular-nums lining-nums;
+    white-space: nowrap;
+  }
+  .fear-count b {
+    display: inline-block;
+    font-size: clamp(3.5rem, 22vmin, 10rem);
+    font-weight: 700;
+    color: var(--hot);
+    text-shadow: 0 0 3vmin var(--core), 0 0 1vmin var(--core);
+  }
+  .fear-count small {
+    margin-left: 1.5vmin;
+    font-size: clamp(1.2rem, 7vmin, 3rem);
+    opacity: 0.6;
+  }
+  .bump { animation: bump 0.5s cubic-bezier(0.2, 0.8, 0.3, 1); }
+
+  .pips {
+    display: grid;
+    grid-template-columns: repeat(var(--cols), 1fr);
+    gap: 2.4vmin;
+    width: 100%;
+    max-width: calc(var(--cols) * 76px);
+  }
+  .pip {
+    position: relative;
+    aspect-ratio: 1;
+  }
+  .pip i {
+    position: absolute;
+    display: block;
+  }
+  .pip .shell, .pip .core {
+    inset: 15%;
+    transform: rotate(45deg);
+    border-radius: 16%;
+  }
+  .pip .shell {
+    border: max(2px, 0.6vmin) solid var(--rim);
+    background: var(--shell);
+  }
+  .pip .core {
+    background: radial-gradient(circle, var(--hot) 0%, var(--core) 40%, var(--deep) 100%);
+    box-shadow: 0 0 1.5vmin var(--core);
+    opacity: 0;
+    transform: rotate(45deg) scale(0.6);
+    transition: opacity 0.35s ease, transform 0.35s ease;
+  }
+  .pip .glow {
+    inset: -25%;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--glow) 0%, transparent 62%);
+    opacity: 0;
+    transition: opacity 0.35s ease;
+  }
+  .pip.on .core { opacity: 1; transform: rotate(45deg) scale(1); }
+  .pip.on .glow { opacity: 0.7; }
+  .pip.ignite .core { animation: ignite 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) both; animation-delay: var(--d, 0s); }
+
+  /* ---- Countdowns ---- */
+  .cds {
+    display: flex;
+    flex-direction: column;
+    gap: 3vmin;
+  }
+  .empty {
+    margin: 0;
+    font-size: clamp(0.9rem, 4vmin, 1.4rem);
+    opacity: 0.45;
+    font-style: italic;
+  }
+  .cd {
+    display: flex;
+    align-items: center;
+    gap: 4vmin;
+    padding: 3vmin 4vmin 3vmin 3vmin;
+    border-radius: 4vmin;
+    background: var(--plate);
+    box-shadow: inset 0 0 0 1px var(--plate-edge);
+    color: var(--text);
+  }
+  .badge {
+    position: relative;
+    flex: none;
+    width: clamp(3.5rem, 19vmin, 7rem);
+    aspect-ratio: 1;
+    display: grid;
+    place-items: center;
+  }
+  .badge::before, .badge::after {
+    content: "";
+    position: absolute;
+    clip-path: polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);
+  }
+  .badge::before { inset: 0; background: linear-gradient(160deg, var(--hot), var(--core) 45%, var(--deep)); }
+  .badge::after { inset: 7%; background: radial-gradient(circle at 50% 30%, var(--deep) 0%, #0c0410 80%); }
+  .badge b {
+    position: relative;
+    z-index: 1;
+    font-size: clamp(1.6rem, 9.5vmin, 3.4rem);
+    font-weight: 700;
+    color: var(--hot);
+    font-variant-numeric: tabular-nums lining-nums;
+    text-shadow: 0 0 1.5vmin var(--core);
+  }
+  .info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1.6vmin;
+  }
+  .name {
+    font-size: clamp(1.05rem, 5.6vmin, 2rem);
+    font-weight: 600;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+  }
+  .meta {
+    font-size: clamp(0.8rem, 3.6vmin, 1.25rem);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    opacity: 0.75;
+  }
+  .track {
+    display: flex;
+    gap: 0.8vmin;
+    height: clamp(6px, 1.8vmin, 12px);
+  }
+  .track i {
+    flex: 1;
+    border-radius: 99px;
+    background: var(--shell);
+    box-shadow: inset 0 0 0 1px var(--rim);
+  }
+  .track i.lit { background: var(--core); box-shadow: 0 0 1vmin var(--glow); }
+
+  .cd.triggered {
+    background: color-mix(in srgb, var(--core) 22%, var(--plate));
+    box-shadow: inset 0 0 0 2px var(--core), 0 0 4vmin var(--glow);
+    animation: alarm 2s ease-in-out infinite;
+  }
+  .cd.triggered .meta { opacity: 1; color: var(--hot); font-weight: 700; }
+  .cd.enter { animation: enter 0.5s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+  .cd .bump { animation: bump 0.5s cubic-bezier(0.2, 0.8, 0.3, 1); }
+
+  /* Phone on its side, tablets, desktop previews: side by side. */
+  @media (orientation: landscape) and (min-aspect-ratio: 5/4) {
+    .board { flex-direction: row; align-items: stretch; }
+    .board > section { flex: 1 1 0; min-width: 0; }
+    .fear { flex: 1.15 1 0; }
+    .countdowns { display: flex; flex-direction: column; justify-content: center; }
+  }
+
+  .status, .hint {
+    position: fixed;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 0.5em 1.1em;
+    border-radius: 99px;
+    font-family: system-ui, sans-serif;
+    font-size: clamp(0.8rem, 3.5vmin, 1.1rem);
+    white-space: nowrap;
+    pointer-events: none;
+    transition: opacity 0.4s ease;
+  }
+  .status {
+    top: max(2vmin, env(safe-area-inset-top));
+    background: #b91c1c;
+    color: #fff;
+    opacity: 0;
+  }
+  .status.show { opacity: 1; }
+  .hint {
+    bottom: max(3vmin, env(safe-area-inset-bottom));
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    opacity: 0;
+  }
+  .hint.show { opacity: 1; }
+
+  @keyframes ignite {
+    0% { opacity: 0; transform: rotate(45deg) scale(0.2); filter: brightness(3); }
+    50% { opacity: 1; transform: rotate(45deg) scale(1.3); filter: brightness(2); }
+    100% { opacity: 1; transform: rotate(45deg) scale(1); filter: brightness(1); }
+  }
+  @keyframes bump {
+    0% { transform: scale(1.25); }
+    100% { transform: scale(1); }
+  }
+  @keyframes enter {
+    0% { opacity: 0; transform: translateY(-2vmin) scale(0.95); }
+    100% { opacity: 1; transform: none; }
+  }
+  @keyframes alarm {
+    0%, 100% { box-shadow: inset 0 0 0 2px var(--core), 0 0 2vmin var(--glow); }
+    50% { box-shadow: inset 0 0 0 2px var(--hot), 0 0 6vmin var(--glow); }
+  }
+
+  .still *, .still *::before, .still *::after { animation: none !important; transition: none !important; }
+</style>
+</head>
+<body>
+<main class="board" id="board">
+  <section class="fear" role="status" aria-live="polite" id="fearPanel">
+    <div class="fear-head">
+      <span class="fear-title">Fear</span>
+      <span class="fear-count"><b id="fear">0</b><small>/ <span id="max">12</span></small></span>
+    </div>
+    <div class="pips" id="pips"></div>
+  </section>
+  <section class="countdowns" aria-live="polite">
+    <h2>Countdowns</h2>
+    <div class="cds" id="cds"></div>
+    <p class="empty" id="empty">No active countdowns</p>
+  </section>
+</main>
+<div class="status" id="status">No connection to the Fear Tracker</div>
+<div class="hint" id="hint">Tap for full screen</div>
+<script>
+(() => {
+  'use strict';
+
+  // Same limits as fearstate.normalize().
+  const MAX_LIMIT = 30;
+  const DEFAULT_MAX = 12;
+  const MAX_COUNTDOWNS = 3;
+  const COUNTDOWN_LIMIT = 30;
+  const NAME_LIMIT = 32;
+  const ID_RE = /^[A-Za-z0-9_-]{1,16}$/;
+  const THEMES = ['ember', 'frost', 'blood'];
+  const STAGGER_MS = 60;
+  const STALE_MS = 4000;
+
+  const params = new URLSearchParams(location.search);
+  const root = document.documentElement;
+  const $ = id => document.getElementById(id);
+  const board = $('board');
+  const fearEl = $('fear');
+  const maxEl = $('max');
+  const pipsEl = $('pips');
+  const cdsEl = $('cds');
+  const emptyEl = $('empty');
+
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const theme = params.get('theme');
+  root.dataset.theme = THEMES.includes(theme) ? theme : 'ember';
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motion = params.has('motion') ? params.get('motion') !== '0' : !reducedMotion;
+  document.body.classList.toggle('still', !motion);
+  const pollMs = clamp(parseInt(params.get('poll'), 10) || 500, 200, 5000);
+
+  function restart(el, cls) {
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+  }
+
+  // ---- Fear ----
+  let pips = [];
+  let shownFear = null;
+
+  // Equal rows: at most 6 per row in portrait, 10 in landscape.
+  function layoutPips(max) {
+    const perRow = window.matchMedia('(orientation: landscape)').matches ? 10 : 6;
+    const rows = Math.ceil(max / perRow);
+    root.style.setProperty('--cols', Math.ceil(max / rows));
+  }
+
+  function renderFear(fear, max) {
+    if (!shownFear || shownFear.max !== max) {
+      pipsEl.replaceChildren();
+      pips = [];
+      for (let i = 0; i < max; i++) {
+        const pip = document.createElement('div');
+        pip.className = 'pip';
+        pip.innerHTML = '<i class="glow"></i><i class="shell"></i><i class="core"></i>';
+        pipsEl.append(pip);
+        pips.push(pip);
+      }
+      layoutPips(max);
+    }
+    const prev = shownFear ? Math.min(shownFear.fear, max) : fear;
+    pips.forEach((pip, i) => pip.classList.toggle('on', i < fear));
+    if (shownFear && motion && fear > prev) {
+      for (let i = prev; i < fear; i++) {
+        pips[i].style.setProperty('--d', `${(i - prev) * STAGGER_MS}ms`);
+        restart(pips[i], 'ignite');
+      }
+    }
+    if (shownFear && fear !== shownFear.fear && motion)
+      restart(fearEl, 'bump');
+    fearEl.textContent = fear;
+    maxEl.textContent = max;
+    $('fearPanel').setAttribute('aria-label', `Fear ${fear} of ${max}`);
+    shownFear = {fear, max};
+  }
+
+  window.matchMedia('(orientation: landscape)').addEventListener('change', () => {
+    if (shownFear)
+      layoutPips(shownFear.max);
+  });
+
+  // ---- Countdowns ----
+  const cards = new Map(); // id -> {root, num, name, meta, track, value, start}
+
+  function createCard() {
+    const el = document.createElement('div');
+    el.className = 'cd';
+    el.innerHTML = '<div class="badge"><b></b></div>' +
+      '<div class="info"><div class="name"></div><div class="meta"></div><div class="track"></div></div>';
+    return {
+      root: el,
+      num: el.querySelector('.badge b'),
+      name: el.querySelector('.name'),
+      meta: el.querySelector('.meta'),
+      track: el.querySelector('.track'),
+      value: null,
+      start: null,
+    };
+  }
+
+  function updateCard(card, c, animate) {
+    const name = c.name || 'Countdown';
+    const kind = c.kind === 'progress' ? 'Progress' : 'Consequence';
+    card.root.classList.toggle('progress', c.kind === 'progress');
+    card.root.classList.toggle('consequence', c.kind !== 'progress');
+    card.root.classList.toggle('triggered', c.value === 0);
+    card.root.setAttribute('aria-label', `${name}: ${c.value} of ${c.start}`);
+    card.name.textContent = name;
+    card.meta.textContent = c.value === 0 ? 'Triggered!' : `${kind} · ${c.value} of ${c.start}`;
+    if (card.start !== c.start) {
+      card.track.replaceChildren(...Array.from({length: c.start}, () => document.createElement('i')));
+      card.start = c.start;
+    }
+    [...card.track.children].forEach((seg, i) => seg.classList.toggle('lit', i < c.value));
+    if (card.value !== c.value) {
+      if (animate && card.value !== null && motion)
+        restart(card.num, 'bump');
+      card.num.textContent = c.value;
+      card.value = c.value;
+    }
+  }
+
+  function renderCountdowns(countdowns, animate) {
+    const ids = new Set(countdowns.map(c => c.id));
+    for (const [id, card] of cards) {
+      if (!ids.has(id)) {
+        card.root.remove();
+        cards.delete(id);
+      }
+    }
+    countdowns.forEach((c, i) => {
+      let card = cards.get(c.id);
+      if (!card) {
+        card = createCard();
+        cards.set(c.id, card);
+        if (animate && motion)
+          card.root.classList.add('enter');
+      }
+      if (cdsEl.children[i] !== card.root)
+        cdsEl.insertBefore(card.root, cdsEl.children[i] || null);
+      updateCard(card, c, animate);
+    });
+    emptyEl.hidden = countdowns.length > 0;
+  }
+
+  // ---- State ----
+  function sanitize(raw) {
+    if (!raw || !Number.isInteger(raw.fear))
+      return null;
+    const max = Number.isInteger(raw.max) ? clamp(raw.max, 1, MAX_LIMIT) : DEFAULT_MAX;
+    const countdowns = [];
+    const seen = new Set();
+    for (const c of Array.isArray(raw.countdowns) ? raw.countdowns : []) {
+      if (countdowns.length === MAX_COUNTDOWNS)
+        break;
+      if (!c || typeof c !== 'object' || !Number.isInteger(c.start))
+        continue;
+      if (typeof c.id !== 'string' || !ID_RE.test(c.id) || seen.has(c.id))
+        continue;
+      const start = clamp(c.start, 1, COUNTDOWN_LIMIT);
+      countdowns.push({
+        id: c.id,
+        name: typeof c.name === 'string' ? c.name.trim().slice(0, NAME_LIMIT) : '',
+        start,
+        value: Number.isInteger(c.value) ? clamp(c.value, 0, start) : start,
+        kind: c.kind === 'progress' ? 'progress' : 'consequence',
+      });
+      seen.add(c.id);
+    }
+    return {fear: clamp(raw.fear, 0, max), max, countdowns};
+  }
+
+  let lastKey = null;
+  let lastOk = 0;
+
+  async function poll() {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), Math.max(1500, pollMs * 3));
+    try {
+      const res = await fetch('state', {cache: 'no-store', signal: ctrl.signal});
+      if (res.ok) {
+        const state = sanitize(await res.json());
+        if (state) {
+          lastOk = Date.now();
+          const key = JSON.stringify(state);
+          if (key !== lastKey) {
+            const animate = lastKey !== null;
+            renderFear(state.fear, state.max);
+            renderCountdowns(state.countdowns, animate);
+            lastKey = key;
+            board.classList.add('ready');
+          }
+        }
+      }
+    } catch {
+      // Unreachable: keep the last values; the banner below says so.
+    } finally {
+      clearTimeout(timer);
+      const stale = Date.now() - lastOk > STALE_MS;
+      $('status').classList.toggle('show', stale);
+      board.classList.toggle('stale', stale && lastKey !== null);
+      setTimeout(poll, pollMs);
+    }
+  }
+
+  // ---- Full screen and keeping the screen on ----
+  let wakeLock = null;
+  async function keepAwake() {
+    if (!('wakeLock' in navigator) || document.visibilityState !== 'visible' || wakeLock)
+      return;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } catch {
+      // Not allowed (e.g. plain http on another device); the screen timeout applies.
+    }
+  }
+  document.addEventListener('visibilitychange', keepAwake);
+
+  const canFullscreen = document.fullscreenEnabled && root.requestFullscreen;
+  document.addEventListener('click', () => {
+    keepAwake();
+    if (!canFullscreen)
+      return;
+    if (document.fullscreenElement)
+      document.exitFullscreen().catch(() => {});
+    else
+      root.requestFullscreen({navigationUI: 'hide'}).catch(() => {});
+  });
+  if (canFullscreen) {
+    $('hint').classList.add('show');
+    setTimeout(() => $('hint').classList.remove('show'), 4000);
+  }
+
+  keepAwake();
+  poll();
+})();
+</script>
+</body>
+</html>

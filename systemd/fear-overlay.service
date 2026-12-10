@@ -1,5 +1,5 @@
 [Unit]
-Description=Daggerheart Fear overlay server (127.0.0.1 only)
+Description=Daggerheart Fear overlay server (127.0.0.1; table view on the LAN when enabled)
 Documentation=file://%h/.local/share/fear-tracker/README.md
 
 [Service]

@@ -3,7 +3,8 @@
 A **Fear** and **countdown** tracker for GMs running [Daggerheart](https://www.daggerheart.com/)
 over video calls. You change Fear and countdowns from the GNOME top bar (Fear also by keyboard
 shortcut), and your players see them as small glowing overlays in your webcam feed, composited
-by OBS and sent to Zoom (or any other call app) through the OBS Virtual Camera.
+by OBS and sent to Zoom (or any other call app) through the OBS Virtual Camera. When you play in
+person, a **table view** shows the same on a phone or tablet that the players can see.
 
 ![Overlay themes: ember, frost and blood](docs/themes.png)
 
@@ -22,14 +23,16 @@ countdowns are gold. A countdown that reaches 0 bursts and stays lit until you d
 **Features**
 
 - GNOME Shell extension with a `Fear N` top-bar button. Its menu has −, + and Reset buttons,
-  Short Rest and Long Rest buttons that roll Fear for you, a grid to set an exact value, and
-  preferences.
+  Short Rest and Long Rest buttons that roll Fear for you, a grid to set an exact value,
+  preferences, and Quit.
 - Global keyboard shortcuts with an on-screen confirmation. The shortcuts are configurable.
 - A configurable maximum (default 12). The value persists across restarts.
 - Up to 3 named countdowns at a time, each either a consequence or a progress countdown. You
   add, tick and delete them right in the top-bar menu.
 - Two transparent overlay pages built for OBS Browser Sources (Fear and countdowns), with three
   themes, five sizes, alignment options and CSS-only animations.
+- A full-screen table view for a phone or tablet at the table (in-person play). You switch it
+  on in the preferences, and it is the only page shared on your local network.
 - A tiny local server (Python standard library only) that is bound to `127.0.0.1`.
 - A plain-text fallback (`●●●●●○○○○○○○`) for OBS Text sources.
 - A command-line script to set Fear, so you can try everything without GNOME.
@@ -48,6 +51,9 @@ GNOME extension ──writes──▶ ~/.config/fear-tracker/fear.json ◀──
 
 The extension writes the state files atomically (temp file plus rename), so readers never see a
 partial write. The overlay polls the server a few times per second.
+
+While the table view is on, the server also listens on all network interfaces (port 8766 by
+default) and serves only `table.html` and `/state` there, read-only.
 
 ## Requirements
 
@@ -156,6 +162,7 @@ You can also click the top-bar button to use the menu. **Preferences** (in the m
 `gnome-extensions prefs fear-tracker@local`) let you set:
 - the maximum Fear (1–30),
 - the number of players (1–12, default 4), used by the long rest roll,
+- the table view (on/off) and its port, see [Table view](#table-view-in-person-play),
 - whether the on-screen popup appears,
 - the shortcuts: click a row, then press the new combination. Esc cancels and Backspace
   disables the shortcut.
@@ -174,6 +181,51 @@ choose **Consequence** or **Progress**, and click **Add** or press Enter. Up to 
 be active at once. A countdown stops at 0 and shows as triggered until you delete it or tick it
 back up. The menu stays open while you work, so you can make several changes in a row.
 
+### Quit and start again
+
+**Quit Fear Tracker** at the bottom of the menu removes the top-bar button and stops the overlay
+server (the `fear-overlay` service). Fear, countdowns and settings are kept. It stays off
+after you log in again, until you start it:
+
+```sh
+gnome-extensions enable fear-tracker@local && systemctl --user start fear-overlay
+```
+
+From the repo, `make start`, `make stop` (the same as Quit) and `make restart` do the same.
+`make restart` also picks up a new version of the server. A new version of the extension
+itself needs a log out and back in.
+
+### Table view (in-person play)
+
+The table view is a full-screen page with Fear and the countdowns in large type, for a phone or
+tablet that lies on the table. It works in portrait and landscape, in Chrome and Firefox.
+
+1. In **Preferences → Table View**, turn on **Share table view**. The **Address** row and the
+   top-bar menu show the address, e.g. `http://192.168.178.25:8766/`. Clicking the menu line
+   copies the address.
+2. Allow the port in your firewall. With ufw (on by default on CachyOS), allow it from your home
+   network only:
+
+   ```sh
+   sudo ufw allow from 192.168.0.0/16 to any port 8766 proto tcp
+   ```
+
+3. On the phone, connect to the same Wi-Fi and open the address. Tap the page to switch to full
+   screen.
+
+The page updates twice a second. If it loses the connection, it dims and shows a red banner
+until the server is back. Add `?theme=frost` or `?theme=blood` to the address to change the
+colours, or `?motion=0` to turn off the animations.
+
+**Keep the screen on:** browsers only let pages served over HTTPS or from the same computer
+keep the screen awake, so the table view can't do it from the phone. Set a long screen timeout
+on the phone instead. In Chrome you can also add the address under
+`chrome://flags/#unsafely-treat-insecure-origin-as-secure`, and then the page keeps the screen
+on by itself.
+
+Anyone on your network can view the table view while it's on, but nobody can change anything
+through it. Turn it off when you don't need it.
+
 ### Without GNOME
 
 `scripts/set_fear.py` writes the same state files, so the overlay works on any desktop:
@@ -186,6 +238,7 @@ python3 scripts/set_fear.py 3 --max 8   # change the maximum
 python3 scripts/set_fear.py --add-countdown "Ritual completes" 6 [--progress]
 python3 scripts/set_fear.py --tick 1    # tick countdown 1 down (--by N to change the amount)
 python3 scripts/set_fear.py --remove-countdown 1
+python3 scripts/set_fear.py --table on  # share the table view (--table-port N, default 8766)
 python3 scripts/set_fear.py             # print the current state
 make demo                               # random walk, to preview the animations
 ```
@@ -241,7 +294,8 @@ tick *Read from file*, and choose `~/.config/fear-tracker/fear.txt`.
 
 ## Configuration
 
-**Server:** `python3 server/fear_server.py [--port N] [--state-dir DIR] [--verbose]`. You can
+**Server:** `python3 server/fear_server.py [--port N] [--state-dir DIR] [--no-table] [--verbose]`.
+`--no-table` keeps the table view off whatever the settings say. You can
 also set the environment variables `FEAR_PORT` and `FEAR_STATE_DIR`. To change the port of the
 systemd service, run `systemctl --user edit fear-overlay` and add:
 
@@ -250,7 +304,10 @@ systemd service, run `systemctl --user edit fear-overlay` and add:
 Environment=FEAR_PORT=9000
 ```
 
-The server only listens on `127.0.0.1` and serves nothing but the overlay pages and `/state`.
+The server listens on `127.0.0.1` and serves nothing but the overlay pages and `/state`. Only
+while the table view is on, it also listens on all interfaces at the table port, where it serves
+just `table.html` and `/state`. It checks the setting every second, so switching the table view
+on or off needs no restart.
 
 **State files** live in `$XDG_CONFIG_HOME/fear-tracker/` (normally `~/.config/fear-tracker/`):
 
@@ -258,6 +315,8 @@ The server only listens on `127.0.0.1` and serves nothing but the overlay pages 
   countdown is `{"id": "a1b2c3d4", "name": "Ritual completes", "start": 6, "value": 4,
   "kind": "consequence"}`, where `kind` is `consequence` or `progress`. There are at most 3.
 - `fear.txt`: `●●●●●○○○○○○○`
+- `table.json`: `{"enabled": true, "port": 8766}`, the table-view setting. The extension
+  writes it from the preferences.
 
 Any program can write `fear.json`, as long as it does so atomically. The extension picks up
 external changes immediately.
@@ -287,6 +346,14 @@ external changes immediately.
   device only appears once OBS is writing to it.
 - Make sure `/sys/module/v4l2loopback/parameters/exclusive_caps` starts with `Y`.
 
+**The phone can't open the table view**
+- The phone must be on the same network, not on mobile data or a guest Wi-Fi.
+- `journalctl --user -u fear-overlay` should show `Table view: http://…`. "cannot bind" means
+  another program uses the port; choose another one in the preferences.
+- The firewall must allow the port (see step 2 in [Table view](#table-view-in-person-play)).
+  Test from this computer with `curl -I http://<address>:8766/table.html`; a 200 there and a
+  timeout on the phone usually means the firewall.
+
 **The video is mirrored:** in Zoom, go to Settings → Video and untick *Mirror my video*.
 
 ## Development
@@ -308,6 +375,8 @@ dbus-run-session gnome-shell --devkit --wayland
 extension/fear-tracker@local/   GNOME Shell extension (ESM), prefs, GSettings schema
 server/                         fear_server.py (HTTP) and fearstate.py (file format)
 overlay/overlay.html            the OBS browser-source page (single file, no build step)
+overlay/countdowns.html         the countdown browser-source page
+overlay/table.html              the table view for a phone or tablet
 scripts/                        install.sh, uninstall.sh, set_fear.py
 systemd/fear-overlay.service    optional user service for the server
 tests/                          unit tests

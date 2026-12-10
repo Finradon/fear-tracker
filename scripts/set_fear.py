@@ -10,6 +10,7 @@
   set_fear.py --clear-countdowns     delete all countdowns
   set_fear.py --demo                 random walk every 1.5 s (Ctrl+C to stop)
   set_fear.py --init                 create the file with Fear 0 if it doesn't exist
+  set_fear.py --table on|off         share the table view on the network (port: --table-port)
   set_fear.py                        print the current state
 """
 
@@ -23,8 +24,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
 
 from fearstate import (  # noqa: E402
-    COUNTDOWN_LIMIT, DEFAULT_MAX, MAX_COUNTDOWNS, clamp, default_state, default_state_dir,
-    pip_text, read_state, write_state,
+    COUNTDOWN_LIMIT, DEFAULT_MAX, DEFAULT_TABLE_PORT, MAX_COUNTDOWNS, clamp, default_state,
+    default_state_dir, pip_text, read_state, read_table_config, write_state, write_table_config,
 )
 
 
@@ -84,10 +85,23 @@ def main() -> None:
     parser.add_argument("--interval", type=float, default=1.5, help="demo step in seconds")
     parser.add_argument("--init", action="store_true",
                         help="create the state file if missing, otherwise leave it alone")
+    table = parser.add_argument_group("table view")
+    table.add_argument("--table", choices=("on", "off"),
+                       help="switch the network table view (table.html) on or off")
+    table.add_argument("--table-port", type=int,
+                       help=f"with --table on: port for the table view (default {DEFAULT_TABLE_PORT})")
     parser.add_argument("--state-dir", type=Path, default=default_state_dir())
     args = parser.parse_args()
 
     state_dir = args.state_dir.expanduser()
+
+    if args.table:
+        port = args.table_port or read_table_config(state_dir)["port"]
+        if not 1024 <= port <= 65535:
+            parser.error("--table-port must be between 1024 and 65535")
+        config = write_table_config(state_dir, args.table == "on", port)
+        print(f"Table view {'on' if config['enabled'] else 'off'} (port {config['port']})")
+        return
     current = read_state(state_dir)
 
     if args.init:

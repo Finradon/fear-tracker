@@ -18,6 +18,8 @@ NAME_LIMIT = 32
 COUNTDOWN_ID = re.compile(r"[A-Za-z0-9_-]{1,16}")
 JSON_NAME = "fear.json"
 TXT_NAME = "fear.txt"
+TABLE_NAME = "table.json"
+DEFAULT_TABLE_PORT = 8766
 
 
 def default_state_dir() -> Path:
@@ -104,6 +106,33 @@ def _write_atomic(path: Path, text: str) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def normalize_table_config(raw) -> dict:
+    """Return {enabled, port} for the table view; anything unusable means disabled."""
+    if not isinstance(raw, dict):
+        return {"enabled": False, "port": DEFAULT_TABLE_PORT}
+    port = raw.get("port")
+    return {
+        "enabled": raw.get("enabled") is True,
+        "port": port if _is_int(port) and 1024 <= port <= 65535 else DEFAULT_TABLE_PORT,
+    }
+
+
+def read_table_config(state_dir: Path) -> dict:
+    try:
+        raw = json.loads((state_dir / TABLE_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = None
+    return normalize_table_config(raw)
+
+
+def write_table_config(state_dir: Path, enabled: bool, port: int = DEFAULT_TABLE_PORT) -> dict:
+    """Atomically write table.json (the extension's "Table view" setting)."""
+    config = normalize_table_config({"enabled": bool(enabled), "port": port})
+    state_dir.mkdir(parents=True, exist_ok=True)
+    _write_atomic(state_dir / TABLE_NAME, json.dumps(config) + "\n")
+    return config
 
 
 def write_state(state_dir: Path, fear: int, max_: int, countdowns=()) -> dict:

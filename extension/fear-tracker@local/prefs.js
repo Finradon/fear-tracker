@@ -6,6 +6,8 @@ import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
+import {tableUrl} from './table.js';
+
 const SHORTCUTS = [
     ['increment-fear', 'Increase Fear'],
     ['decrement-fear', 'Decrease Fear'],
@@ -51,6 +53,8 @@ export default class FearTrackerPreferences extends ExtensionPreferences {
         settings.bind('show-osd', osdRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         fearGroup.add(osdRow);
 
+        page.add(this._tableGroup(settings));
+
         const keysGroup = new Adw.PreferencesGroup({
             title: 'Keyboard Shortcuts',
             description: 'Click a row and press the new key combination',
@@ -76,6 +80,47 @@ export default class FearTrackerPreferences extends ExtensionPreferences {
             subtitle: 'http://127.0.0.1:8765/countdowns.html',
             subtitle_selectable: true,
         }));
+    }
+
+    _tableGroup(settings) {
+        const group = new Adw.PreferencesGroup({
+            title: 'Table View',
+            description: 'A full-screen overview of Fear and countdowns for a phone or tablet ' +
+                'on the table, when you play in person. The overlay server shares it on your ' +
+                'local network while this is on.',
+        });
+
+        const switchRow = new Adw.SwitchRow({
+            title: 'Share table view',
+            subtitle: 'Devices on the same network can view it, but not change anything',
+        });
+        settings.bind('table-view', switchRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        group.add(switchRow);
+
+        const portRow = Adw.SpinRow.new_with_range(1024, 65535, 1);
+        portRow.title = 'Port';
+        portRow.subtitle = 'Your firewall must allow incoming TCP connections on it';
+        settings.bind('table-port', portRow, 'value', Gio.SettingsBindFlags.DEFAULT);
+        group.add(portRow);
+
+        const urlRow = new Adw.ActionRow({
+            title: 'Address',
+            subtitle_selectable: true,
+        });
+        group.add(urlRow);
+
+        const sync = () => {
+            const on = settings.get_boolean('table-view');
+            urlRow.subtitle = on
+                ? `${tableUrl(settings.get_int('table-port'))}  (open it on the phone)`
+                : 'Turn on Share table view first';
+            portRow.sensitive = on;
+            urlRow.sensitive = on;
+        };
+        sync();
+        const ids = ['changed::table-view', 'changed::table-port'].map(s => settings.connect(s, sync));
+        group.connect('destroy', () => ids.forEach(id => settings.disconnect(id)));
+        return group;
     }
 
     _shortcutRow(window, settings, key, title) {
