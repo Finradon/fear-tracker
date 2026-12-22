@@ -1,6 +1,6 @@
 # Fear Tracker
 
-A **Fear** and **countdown** tracker for GMs running [Daggerheart](https://www.daggerheart.com/)
+A **Fear**, **rest** and **countdown** tracker for GMs running [Daggerheart](https://www.daggerheart.com/)
 over video calls. You change Fear and countdowns from the GNOME top bar (Fear also by keyboard
 shortcut), and your players see them as small glowing overlays in your webcam feed, composited
 by OBS and sent to Zoom (or any other call app) through the OBS Virtual Camera. When you play in
@@ -23,14 +23,16 @@ countdowns are gold. A countdown that reaches 0 bursts and stays lit until you d
 **Features**
 
 - GNOME Shell extension with a `Fear N` top-bar button. Its menu has −, + and Reset buttons,
-  Short Rest and Long Rest buttons that roll Fear for you, a grid to set an exact value,
-  preferences, and Quit.
+  Short Rest and Long Rest buttons that roll Fear for you and track the short rests left, a
+  grid to set an exact value, preferences, and Quit.
 - Global keyboard shortcuts with an on-screen confirmation. The shortcuts are configurable.
 - A configurable maximum (default 12). The value persists across restarts.
 - Up to 3 named countdowns at a time, each either a consequence or a progress countdown. You
   add, tick and delete them right in the top-bar menu.
-- Two transparent overlay pages built for OBS Browser Sources (Fear and countdowns), with three
-  themes, five sizes, alignment options and CSS-only animations.
+- A rest tracker: 2 short rests per long rest, shown as green dots next to a larger long-rest
+  dot. A long rest refills the short rests with an animation.
+- Three transparent overlay pages built for OBS Browser Sources (Fear, countdowns and rests),
+  with three themes, five sizes, alignment options and CSS-only animations.
 - A full-screen table view for a phone or tablet at the table (in-person play). You switch it
   on in the preferences, and it is the only page shared on your local network.
 - A tiny local server (Python standard library only) that is bound to `127.0.0.1`.
@@ -134,9 +136,11 @@ gnome-extensions info fear-tracker@local    # State: ACTIVE
 3. For countdowns, add a second **Browser** source with the URL
    `http://127.0.0.1:8765/countdowns.html` and a size of **520 × 220**. It stays transparent
    while there are no countdowns.
-4. Keep both browser sources **above** the webcam in the source list, and drag each one where
+4. For rests, add a third **Browser** source with the URL `http://127.0.0.1:8765/rests.html` and
+   a size of **340 × 100**.
+5. Keep the browser sources **above** the webcam in the source list, and drag each one where
    you want it. Use `?align=left` or `?align=right` so the content hugs that edge.
-5. Click **Start Virtual Camera**.
+6. Click **Start Virtual Camera**.
 
 ### 4. Zoom (or another call app)
 
@@ -173,6 +177,15 @@ You can also click the top-bar button to use the menu. **Preferences** (in the m
 rolls the die, and a line below the buttons shows the roll and how much Fear was added. Fear
 never goes above the maximum.
 
+The party gets **2 short rests per long rest**. Each Short Rest uses one up; at 0 the Short Rest
+button is greyed out until you take a Long Rest, which refills both. The **Short rests left**
+row in the menu shows what's left, and its **−** and **+** fix a misclick without rolling Fear.
+
+The rests overlay (`rests.html`) and the table view show one green dot per short rest left
+next to a larger green dot for the long rest. A short rest makes a dot flare and go out. A long
+rest makes the large dot surge and sends a wave of light along the row that fills the short
+rests one by one. While no short rests are left, the long-rest dot pulses.
+
 ### Countdowns
 
 The **Countdowns** section of the top-bar menu lists the active countdowns with **−** (tick
@@ -197,7 +210,7 @@ itself needs a log out and back in.
 
 ### Table view (in-person play)
 
-The table view is a full-screen page with Fear and the countdowns in large type, for a phone or
+The table view is a full-screen page with Fear, the rests and the countdowns in large type, for a phone or
 tablet that lies on the table. It works in portrait and landscape, in Chrome and Firefox.
 
 1. In **Preferences → Table View**, turn on **Share table view**. The **Address** row and the
@@ -238,6 +251,9 @@ python3 scripts/set_fear.py 3 --max 8   # change the maximum
 python3 scripts/set_fear.py --add-countdown "Ritual completes" 6 [--progress]
 python3 scripts/set_fear.py --tick 1    # tick countdown 1 down (--by N to change the amount)
 python3 scripts/set_fear.py --remove-countdown 1
+python3 scripts/set_fear.py --short-rest   # use up a short rest (no Fear roll)
+python3 scripts/set_fear.py --long-rest    # refill the short rests (no Fear roll)
+python3 scripts/set_fear.py --short-rests 1  # set the short rests left (0-2)
 python3 scripts/set_fear.py --table on  # share the table view (--table-port N, default 8766)
 python3 scripts/set_fear.py             # print the current state
 make demo                               # random walk, to preview the animations
@@ -285,6 +301,12 @@ Recommended sizes for three countdowns: **520 × 220** for `md` in a column, or 
 1000 × 80 for `layout=row&size=sm`. Choose `valign` to match the corner you put the source in,
 so the list grows away from the edge.
 
+**Rest page** (`rests.html`) accepts `theme` (it only tints the backing plate; the dots are
+always green), `size`, `label` (`0` hides "Rests"), `plate`, `motion`, `poll` and `bg` as
+above, plus `align` (`left` `center` `right`, default `left`; with `right`, the long-rest dot sits on
+the right) and `valign` (`top` `center` `bottom`, default `top`). The recommended size for `md` is
+**340 × 100**.
+
 To shrink an overlay, use a smaller `size` rather than scaling the source down, so it stays
 sharp. If the source is too narrow, the pips wrap onto a second row. If the server is
 unreachable, the overlay keeps showing the last value.
@@ -314,6 +336,9 @@ on or off needs no restart.
 - `fear.json`: `{"fear": 5, "max": 12, "updated": <unix ms>, "countdowns": [...]}`. Each
   countdown is `{"id": "a1b2c3d4", "name": "Ritual completes", "start": 6, "value": 4,
   "kind": "consequence"}`, where `kind` is `consequence` or `progress`. There are at most 3.
+  `"shortRests": 2` is the number of short rests left (0–2) and `"longRestAt"` the time of the
+  last long rest (unix ms, 0 for none); the overlays play the long-rest animation when it
+  changes.
 - `fear.txt`: `●●●●●○○○○○○○`
 - `table.json`: `{"enabled": true, "port": 8766}`, the table-view setting. The extension
   writes it from the preferences.
@@ -376,6 +401,7 @@ extension/fear-tracker@local/   GNOME Shell extension (ESM), prefs, GSettings sc
 server/                         fear_server.py (HTTP) and fearstate.py (file format)
 overlay/overlay.html            the OBS browser-source page (single file, no build step)
 overlay/countdowns.html         the countdown browser-source page
+overlay/rests.html              the rest browser-source page
 overlay/table.html              the table view for a phone or tablet
 scripts/                        install.sh, uninstall.sh, set_fear.py
 systemd/fear-overlay.service    optional user service for the server

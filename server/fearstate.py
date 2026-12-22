@@ -15,6 +15,7 @@ MAX_LIMIT = 30
 MAX_COUNTDOWNS = 3
 COUNTDOWN_LIMIT = 30
 NAME_LIMIT = 32
+SHORT_RESTS = 2  # short rests allowed per long rest
 COUNTDOWN_ID = re.compile(r"[A-Za-z0-9_-]{1,16}")
 JSON_NAME = "fear.json"
 TXT_NAME = "fear.txt"
@@ -30,7 +31,8 @@ def default_state_dir() -> Path:
 
 
 def default_state() -> dict:
-    return {"fear": 0, "max": DEFAULT_MAX, "updated": 0, "countdowns": []}
+    return {"fear": 0, "max": DEFAULT_MAX, "updated": 0, "countdowns": [],
+            "shortRests": SHORT_RESTS, "longRestAt": 0}
 
 
 def _is_int(value) -> bool:
@@ -69,16 +71,25 @@ def normalize_countdowns(raw) -> list:
 
 
 def normalize(raw) -> dict | None:
-    """Return a clamped {fear, max, updated, countdowns} dict, or None if unusable."""
+    """Return a clamped {fear, max, updated, countdowns, shortRests, longRestAt} dict,
+    or None if unusable.
+
+    shortRests is how many short rests are left before a long rest is due (0-2);
+    longRestAt is the time (unix ms) of the last long rest, 0 if none was taken.
+    """
     if not isinstance(raw, dict) or not _is_int(raw.get("fear")):
         return None
     max_ = clamp(raw["max"], 1, MAX_LIMIT) if _is_int(raw.get("max")) else DEFAULT_MAX
     updated = raw.get("updated")
+    short_rests = raw.get("shortRests")
+    long_rest_at = raw.get("longRestAt")
     return {
         "fear": clamp(raw["fear"], 0, max_),
         "max": max_,
         "updated": updated if _is_int(updated) else 0,
         "countdowns": normalize_countdowns(raw.get("countdowns")),
+        "shortRests": clamp(short_rests, 0, SHORT_RESTS) if _is_int(short_rests) else SHORT_RESTS,
+        "longRestAt": long_rest_at if _is_int(long_rest_at) and long_rest_at > 0 else 0,
     }
 
 
@@ -135,7 +146,8 @@ def write_table_config(state_dir: Path, enabled: bool, port: int = DEFAULT_TABLE
     return config
 
 
-def write_state(state_dir: Path, fear: int, max_: int, countdowns=()) -> dict:
+def write_state(state_dir: Path, fear: int, max_: int, countdowns=(),
+                short_rests: int = SHORT_RESTS, long_rest_at: int = 0) -> dict:
     """Clamp and atomically write fear.json and fear.txt. Returns the state."""
     max_ = clamp(max_, 1, MAX_LIMIT)
     state = {
@@ -143,6 +155,8 @@ def write_state(state_dir: Path, fear: int, max_: int, countdowns=()) -> dict:
         "max": max_,
         "updated": int(time.time() * 1000),
         "countdowns": normalize_countdowns(list(countdowns)),
+        "shortRests": clamp(short_rests, 0, SHORT_RESTS),
+        "longRestAt": max(0, long_rest_at),
     }
     state_dir.mkdir(parents=True, exist_ok=True)
     _write_atomic(state_dir / JSON_NAME, json.dumps(state, separators=(",", ":")) + "\n")

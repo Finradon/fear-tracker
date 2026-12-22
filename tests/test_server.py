@@ -46,8 +46,10 @@ class StateFileTests(unittest.TestCase):
     def test_normalize(self):
         n = fearstate.normalize
         self.assertEqual(n({"fear": 20, "max": 6, "updated": 1}),
-                         {"fear": 6, "max": 6, "updated": 1, "countdowns": []})
-        self.assertEqual(n({"fear": 3}), {"fear": 3, "max": 12, "updated": 0, "countdowns": []})
+                         {"fear": 6, "max": 6, "updated": 1, "countdowns": [],
+                          "shortRests": 2, "longRestAt": 0})
+        self.assertEqual(n({"fear": 3}), {"fear": 3, "max": 12, "updated": 0, "countdowns": [],
+                                          "shortRests": 2, "longRestAt": 0})
         self.assertEqual(n({"fear": 3, "max": "x", "updated": 1.5})["max"], 12)
         self.assertEqual(n({"fear": -1, "max": 12})["fear"], 0)
 
@@ -78,6 +80,25 @@ class StateFileTests(unittest.TestCase):
         # at most three, in order
         many = [{"id": f"c{i}", "start": 5} for i in range(5)]
         self.assertEqual([c["id"] for c in nc(many)], ["c0", "c1", "c2"])
+
+    def test_normalize_rests(self):
+        n = fearstate.normalize
+        self.assertEqual(n({"fear": 1, "shortRests": 1, "longRestAt": 5})["shortRests"], 1)
+        self.assertEqual(n({"fear": 1, "shortRests": 1, "longRestAt": 5})["longRestAt"], 5)
+        self.assertEqual(n({"fear": 1, "shortRests": 9})["shortRests"], 2)
+        self.assertEqual(n({"fear": 1, "shortRests": -1})["shortRests"], 0)
+        for bad in ["1", True, 1.5, None]:
+            self.assertEqual(n({"fear": 1, "shortRests": bad, "longRestAt": bad})["shortRests"], 2, bad)
+            self.assertEqual(n({"fear": 1, "shortRests": bad, "longRestAt": bad})["longRestAt"], 0, bad)
+        self.assertEqual(n({"fear": 1, "longRestAt": -7})["longRestAt"], 0)
+
+    def test_rests_roundtrip(self):
+        state = fearstate.write_state(self.dir, 3, 12, (), 0, 1234)
+        self.assertEqual((state["shortRests"], state["longRestAt"]), (0, 1234))
+        self.assertEqual(fearstate.read_state(self.dir), state)
+        self.assertEqual(fearstate.write_state(self.dir, 3, 12, (), 7)["shortRests"], 2)
+        # Without them, writes fall back to a fresh set of short rests.
+        self.assertEqual(fearstate.write_state(self.dir, 3, 12)["shortRests"], 2)
 
     def test_old_files_without_countdowns(self):
         (self.dir / "fear.json").write_text('{"fear": 2, "max": 12, "updated": 1}')
@@ -143,7 +164,8 @@ class ServerTests(unittest.TestCase):
         res, body = self.request("/state")
         self.assertEqual(res.status, 200)
         self.assertEqual(res.getheader("Content-Type"), "application/json")
-        self.assertEqual(json.loads(body), {"fear": 0, "max": 12, "updated": 0, "countdowns": []})
+        self.assertEqual(json.loads(body), {"fear": 0, "max": 12, "updated": 0, "countdowns": [],
+                                            "shortRests": 2, "longRestAt": 0})
 
     def test_state_reads_fresh_each_time(self):
         fearstate.write_state(self.dir, 4, 12)
@@ -157,7 +179,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(json.loads(self.request("/state")[1])["fear"], 0)
         (self.dir / "fear.json").write_text('{"fear": 50, "max": 8, "updated": 7}')
         self.assertEqual(json.loads(self.request("/state")[1]),
-                         {"fear": 8, "max": 8, "updated": 7, "countdowns": []})
+                         {"fear": 8, "max": 8, "updated": 7, "countdowns": [],
+                          "shortRests": 2, "longRestAt": 0})
 
     def test_state_includes_normalized_countdowns(self):
         (self.dir / "fear.json").write_text(json.dumps({"fear": 1, "max": 12, "updated": 7, "countdowns": [
@@ -181,6 +204,9 @@ class ServerTests(unittest.TestCase):
         res, body = self.request("/countdowns.html?layout=row")
         self.assertEqual(res.status, 200)
         self.assertIn(b"<title>Countdowns</title>", body)
+        res, body = self.request("/rests.html?size=lg")
+        self.assertEqual(res.status, 200)
+        self.assertIn(b"<title>Rests</title>", body)
 
     def test_head(self):
         res, body = self.request("/state", method="HEAD")
@@ -306,7 +332,8 @@ class TableViewTests(unittest.TestCase):
         self.assertEqual((res.status, res.getheader("Location")), (302, "/table.html"))
         res, _ = self.request("/?theme=frost")
         self.assertEqual(res.getheader("Location"), "/table.html?theme=frost")
-        for path in ["/overlay.html", "/countdowns.html", "/../server/fear_server.py", "/x"]:
+        for path in ["/overlay.html", "/countdowns.html", "/rests.html",
+                     "/../server/fear_server.py", "/x"]:
             self.assertEqual(self.request(path)[0].status, 404, path)
 
     def test_hosts(self):
@@ -401,6 +428,28 @@ class SetFearCliTests(unittest.TestCase):
             self.run_cli("--tick", "9")
         self.run_cli("--clear-countdowns")
         self.assertEqual(self.state()["countdowns"], [])
+
+    def test_rest_commands(self):
+        self.run_cli("--init")
+        self.assertEqual(self.state()["shortRests"], 2)
+        self.run_cli("--short-rest")
+        self.run_cli("5")  # other changes keep the rests
+        self.assertEqual(self.state()["shortRests"], 1)
+        self.run_cli("--short-rest")
+        self.assertEqual(self.state()["shortRests"], 0)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_cli("--short-rest")
+        self.assertIn("Short rests left 0/2", self.run_cli())
+        before = time.time() * 1000
+        self.run_cli("--long-rest")
+        state = self.state()
+        self.assertEqual(state["shortRests"], 2)
+        self.assertGreaterEqual(state["longRestAt"], before - 1)
+        self.run_cli("--short-rests", "1")
+        self.assertEqual(self.state()["shortRests"], 1)
+        self.assertEqual(self.state()["longRestAt"], state["longRestAt"])
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_cli("--short-rests", "3")
 
     def test_table_switch(self):
         self.run_cli("--table", "on", "--table-port", "9100")

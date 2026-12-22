@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0c0410">
 <title>Fear Tracker</title>
 <!--
-  Full-screen table view of Fear and countdowns, for a phone or tablet the players
+  Full-screen table view of Fear, rests and countdowns, for a phone or tablet the players
   can see at the table. Served to the local network when "Table view" is on.
   Query params (all optional):
     theme=ember|frost|blood   motion=0|1   poll=<ms>
@@ -190,6 +190,107 @@
   .pip.on .glow { opacity: 0.7; }
   .pip.ignite .core { animation: ignite 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) both; animation-delay: var(--d, 0s); }
 
+  /* ---- Rests: green in every theme ---- */
+  .rests {
+    --core: #22c55e;
+    --hot: #dcfce7;
+    --deep: #14532d;
+    --glow: rgba(34, 197, 94, 0.75);
+    --rim: rgba(160, 235, 185, 0.55);
+    --shell: rgba(4, 20, 10, 0.6);
+    --ru: clamp(3rem, 15vmin, 5.5rem);
+    margin-bottom: 5vmin;
+  }
+  .rest-row {
+    display: flex;
+    align-items: center;
+    gap: 4vmin;
+    padding: 3vmin 4vmin 3vmin 3vmin;
+    border-radius: 4vmin;
+    background: var(--plate);
+    box-shadow: inset 0 0 0 1px rgba(120, 230, 160, 0.22);
+  }
+  .rdots {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: calc(var(--ru) * 0.3);
+  }
+  .rdot {
+    position: relative;
+    flex: none;
+    width: calc(var(--ru) * 0.6);
+    height: calc(var(--ru) * 0.6);
+    z-index: 1;
+  }
+  .rdot.long { width: var(--ru); height: var(--ru); }
+  .rdot i {
+    position: absolute;
+    display: block;
+    border-radius: 50%;
+  }
+  .rdot .glow {
+    inset: -40%;
+    background: radial-gradient(circle, var(--glow) 0%, transparent 62%);
+    opacity: 0;
+    transition: opacity 0.35s ease;
+  }
+  .rdot .shell {
+    inset: 6%;
+    border: max(2px, 0.6vmin) solid var(--rim);
+    background: var(--shell);
+  }
+  .rdot .core {
+    inset: 18%;
+    background: radial-gradient(circle at 40% 35%, var(--hot) 0%, var(--core) 45%, var(--deep) 100%);
+    box-shadow: 0 0 1.5vmin var(--core);
+    opacity: 0;
+    transform: scale(0.5);
+    transition: opacity 0.35s ease, transform 0.35s ease;
+  }
+  .rdot .ring {
+    inset: -10%;
+    border: max(2px, 0.5vmin) solid var(--hot);
+    box-shadow: 0 0 2vmin var(--core);
+    opacity: 0;
+  }
+  .rdot.on .core, .rdot.long .core { opacity: 1; transform: scale(1); }
+  .rdot.on .glow { opacity: 0.55; }
+  .rdot.long .glow { opacity: 0.5; }
+  .rdot.long.due .glow { animation: due 2.4s ease-in-out infinite; }
+  .rdot.long.surge .core { animation: surge 0.9s cubic-bezier(0.2, 0.8, 0.3, 1); }
+  .rdot.long.surge .ring { animation: ring 0.9s ease-out; }
+  .rdot.long.surge .glow { animation: flash 1.1s ease-out; }
+  .rdot.refill .core { animation: refill 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) var(--d, 0s) both; }
+  .rdot.refill .ring { animation: ring 0.7s ease-out var(--d, 0s) both; }
+  .rdot.spend .core { animation: spend 0.7s ease-in both; }
+  .rdot.spend .ring { animation: ring 0.7s ease-out; }
+  .rdots .flow {
+    position: absolute;
+    top: 50%;
+    left: calc(var(--ru) * 0.5);
+    right: calc(var(--ru) * 0.3);
+    height: calc(var(--ru) * 0.14);
+    margin-top: calc(var(--ru) * -0.07);
+    border-radius: 99px;
+    background: linear-gradient(90deg, transparent, var(--hot) 45%, var(--core) 60%, transparent);
+    background-size: 50% 100%;
+    background-repeat: no-repeat;
+    filter: drop-shadow(0 0 1vmin var(--core));
+    opacity: 0;
+    z-index: 0;
+  }
+  .rdots.flowing .flow { animation: flow 0.75s ease-in 0.15s both; }
+  .rest-meta {
+    flex: 1;
+    min-width: 0;
+    font-size: clamp(0.9rem, 4.4vmin, 1.5rem);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    opacity: 0.85;
+  }
+  .rests.due .rest-meta { color: var(--hot); opacity: 1; font-weight: 700; }
+
   /* ---- Countdowns ---- */
   .cds {
     display: flex;
@@ -325,6 +426,40 @@
     0% { opacity: 0; transform: translateY(-2vmin) scale(0.95); }
     100% { opacity: 1; transform: none; }
   }
+  @keyframes surge {
+    0% { transform: scale(1); filter: brightness(1); }
+    25% { transform: scale(1.3); filter: brightness(2.4); }
+    100% { transform: scale(1); filter: brightness(1); }
+  }
+  @keyframes ring {
+    0% { opacity: 0; transform: scale(0.5); }
+    20% { opacity: 1; }
+    100% { opacity: 0; transform: scale(1.9); }
+  }
+  @keyframes flash {
+    0% { opacity: 0.5; transform: scale(1); }
+    20% { opacity: 1; transform: scale(1.5); }
+    100% { opacity: 0.5; transform: scale(1); }
+  }
+  @keyframes flow {
+    0% { opacity: 1; background-position: -100% 0; }
+    85% { opacity: 1; }
+    100% { opacity: 0; background-position: 200% 0; }
+  }
+  @keyframes refill {
+    0% { opacity: 0; transform: scale(0.2); filter: brightness(3); }
+    55% { opacity: 1; transform: scale(1.35); filter: brightness(2); }
+    100% { opacity: 1; transform: scale(1); filter: brightness(1); }
+  }
+  @keyframes spend {
+    0% { opacity: 1; transform: scale(1); filter: brightness(1); }
+    25% { opacity: 1; transform: scale(1.25); filter: brightness(2.5); }
+    100% { opacity: 0; transform: scale(0.3); filter: brightness(0.6); }
+  }
+  @keyframes due {
+    0%, 100% { opacity: 0.45; transform: scale(0.95); }
+    50% { opacity: 1; transform: scale(1.15); }
+  }
   @keyframes alarm {
     0%, 100% { box-shadow: inset 0 0 0 2px var(--core), 0 0 2vmin var(--glow); }
     50% { box-shadow: inset 0 0 0 2px var(--hot), 0 0 6vmin var(--glow); }
@@ -342,9 +477,19 @@
     </div>
     <div class="pips" id="pips"></div>
   </section>
-  <section class="countdowns" aria-live="polite">
+  <section class="countdowns">
+    <div class="rests" id="rests" role="status" aria-live="polite">
+      <h2>Rests</h2>
+      <div class="rest-row">
+        <div class="rdots" id="rdots">
+          <i class="flow"></i>
+          <div class="rdot long" id="longDot"><i class="glow"></i><i class="shell"></i><i class="core"></i><i class="ring"></i></div>
+        </div>
+        <div class="rest-meta" id="restMeta"></div>
+      </div>
+    </div>
     <h2>Countdowns</h2>
-    <div class="cds" id="cds"></div>
+    <div class="cds" id="cds" aria-live="polite"></div>
     <p class="empty" id="empty">No active countdowns</p>
   </section>
 </main>
@@ -360,6 +505,7 @@
   const MAX_COUNTDOWNS = 3;
   const COUNTDOWN_LIMIT = 30;
   const NAME_LIMIT = 32;
+  const SHORT_RESTS = 2;
   const ID_RE = /^[A-Za-z0-9_-]{1,16}$/;
   const THEMES = ['ember', 'frost', 'blood'];
   const STAGGER_MS = 60;
@@ -442,6 +588,69 @@
   window.matchMedia('(orientation: landscape)').addEventListener('change', () => {
     if (shownFear)
       layoutPips(shownFear.max);
+  });
+
+  // ---- Rests ----
+  const REFILL_DELAY_MS = 350;
+  const REST_STAGGER_MS = 250;
+  const restsEl = $('rests');
+  const rdotsEl = $('rdots');
+  const longDot = $('longDot');
+  const shortDots = Array.from({length: SHORT_RESTS}, () => {
+    const dot = document.createElement('div');
+    dot.className = 'rdot short';
+    dot.innerHTML = '<i class="glow"></i><i class="shell"></i><i class="core"></i><i class="ring"></i>';
+    rdotsEl.append(dot);
+    return dot;
+  });
+  let shownRests = null;
+
+  function refillDot(dot, delayMs) {
+    dot.classList.remove('spend');
+    dot.style.setProperty('--d', `${delayMs}ms`);
+    restart(dot, 'refill');
+  }
+
+  function renderRests(shortRests, longRestAt) {
+    const animate = shownRests !== null && motion;
+    const prev = shownRests ? shownRests.shortRests : shortRests;
+    const longRest = animate && longRestAt !== shownRests.longRestAt && longRestAt > 0;
+    shortDots.forEach((dot, i) => {
+      dot.classList.toggle('on', i < shortRests);
+      // refill holds the lit look (fill-mode both), so unlit dots drop it.
+      if (i >= shortRests)
+        dot.classList.remove('refill');
+    });
+    if (longRest) {
+      restart(longDot, 'surge');
+      restart(rdotsEl, 'flowing');
+      shortDots.forEach((dot, i) => {
+        if (i < shortRests)
+          refillDot(dot, REFILL_DELAY_MS + i * REST_STAGGER_MS);
+      });
+    } else if (animate) {
+      for (let i = prev; i < shortRests; i++)
+        refillDot(shortDots[i], (i - prev) * REST_STAGGER_MS);
+      for (let i = shortRests; i < prev; i++)
+        restart(shortDots[i], 'spend');
+    }
+    const due = shortRests === 0;
+    longDot.classList.toggle('due', due);
+    restsEl.classList.toggle('due', due);
+    $('restMeta').textContent = due ? 'Long rest due'
+      : `${shortRests} of ${SHORT_RESTS} short rest${SHORT_RESTS === 1 ? '' : 's'} left`;
+    restsEl.setAttribute('aria-label', due ? 'No short rests left, long rest due'
+      : `${shortRests} of ${SHORT_RESTS} short rests left`);
+    shownRests = {shortRests, longRestAt};
+  }
+
+  rdotsEl.addEventListener('animationend', e => {
+    const dot = e.target.closest('.rdot');
+    const cls = {refill: 'refill', spend: 'spend', surge: 'surge'}[e.animationName];
+    if (cls)
+      dot?.classList.remove(cls);
+    else if (e.animationName === 'flow')
+      rdotsEl.classList.remove('flowing');
   });
 
   // ---- Countdowns ----
@@ -532,7 +741,13 @@
       });
       seen.add(c.id);
     }
-    return {fear: clamp(raw.fear, 0, max), max, countdowns};
+    return {
+      fear: clamp(raw.fear, 0, max),
+      max,
+      countdowns,
+      shortRests: Number.isInteger(raw.shortRests) ? clamp(raw.shortRests, 0, SHORT_RESTS) : SHORT_RESTS,
+      longRestAt: Number.isInteger(raw.longRestAt) && raw.longRestAt > 0 ? raw.longRestAt : 0,
+    };
   }
 
   let lastKey = null;
@@ -551,6 +766,7 @@
           if (key !== lastKey) {
             const animate = lastKey !== null;
             renderFear(state.fear, state.max);
+            renderRests(state.shortRests, state.longRestAt);
             renderCountdowns(state.countdowns, animate);
             lastKey = key;
             board.classList.add('ready');

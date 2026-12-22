@@ -12,7 +12,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    COUNTDOWN_LIMIT, FearStore, MAX_COUNTDOWNS, NAME_LIMIT, clamp, pipText,
+    COUNTDOWN_LIMIT, FearStore, MAX_COUNTDOWNS, NAME_LIMIT, SHORT_RESTS, clamp, pipText,
 } from './state.js';
 import {tableUrl} from './table.js';
 
@@ -33,7 +33,7 @@ const FearIndicator = GObject.registerClass(
 class FearIndicator extends PanelMenu.Button {
     /**
      * @param {object} actions - {step(delta), set(value), reset(), shortRest(), longRest(),
-     *   openPrefs(), quit(), tableUrl() (null while the table view is off),
+     *   stepShortRests(delta), openPrefs(), quit(), tableUrl() (null while the table view is off),
      *   addCountdown(name, start, kind), stepCountdown(id, delta), removeCountdown(id)}
      */
     _init(actions) {
@@ -89,11 +89,32 @@ class FearIndicator extends PanelMenu.Button {
             style_class: 'fear-tracker-rests',
         });
         const restButtons = new St.BoxLayout({x_expand: true, style_class: 'fear-tracker-controls'});
-        restButtons.add_child(this._makeButton({label: 'Short Rest'},
-            'Short rest: gain 1d4 Fear', () => this._actions.shortRest()));
+        this._shortRestButton = this._makeButton({label: 'Short Rest'},
+            'Short rest: gain 1d4 Fear', () => this._actions.shortRest());
+        restButtons.add_child(this._shortRestButton);
         restButtons.add_child(this._makeButton({label: 'Long Rest'},
             'Long rest: gain 1d4 + players Fear', () => this._actions.longRest()));
         restBox.add_child(restButtons);
+
+        // Short rests left before a long rest is due; −/+ fix mistakes
+        // without rolling Fear.
+        const restRow = new St.BoxLayout({x_expand: true, style_class: 'fear-tracker-rest-row'});
+        restRow.add_child(new St.Label({
+            text: 'Short rests left',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        }));
+        this._restDots = new St.Label({
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'fear-tracker-rest-dots',
+        });
+        restRow.add_child(this._restDots);
+        restRow.add_child(this._makeButton({icon_name: 'list-remove-symbolic'},
+            'One short rest fewer', () => this._actions.stepShortRests(-1), 'fear-tracker-small'));
+        restRow.add_child(this._makeButton({icon_name: 'list-add-symbolic'},
+            'One short rest more', () => this._actions.stepShortRests(1), 'fear-tracker-small'));
+        restBox.add_child(restRow);
+
         this._restResult = new St.Label({style_class: 'fear-tracker-note', visible: false});
         restBox.add_child(this._restResult);
         rests.add_child(restBox);
@@ -247,8 +268,11 @@ class FearIndicator extends PanelMenu.Button {
         this._gridMax = max;
     }
 
-    update(fear, max, countdowns) {
+    update(fear, max, countdowns, shortRests) {
         this._label.text = `Fear ${fear}`;
+        this._restDots.text = `${'●'.repeat(shortRests)}${'○'.repeat(SHORT_RESTS - shortRests)}`;
+        // St styles a non-reactive button as :insensitive (dimmed).
+        this._shortRestButton.reactive = shortRests > 0;
         this._title.text = `Fear ${fear} / ${max}`;
         this._pips.text = pipText(fear, max);
         if (max !== this._gridMax)
@@ -369,6 +393,8 @@ export default class FearTrackerExtension extends Extension {
         this._max = this._settings.get_int('max-fear');
         this._fear = 0;
         this._countdowns = [];
+        this._shortRests = SHORT_RESTS;
+        this._longRestAt = 0;
         this._osdIcon = Gio.FileIcon.new(
             this.dir.get_child('icons').get_child('fear-symbolic.svg'));
 
@@ -378,6 +404,7 @@ export default class FearTrackerExtension extends Extension {
             reset: () => this._set(0, false),
             shortRest: () => this._rest(false),
             longRest: () => this._rest(true),
+            stepShortRests: delta => this._stepShortRests(delta),
             openPrefs: () => this.openPreferences(),
             quit: () => this._quit(),
             tableUrl: () => (this._settings.get_boolean('table-view')
@@ -386,7 +413,7 @@ export default class FearTrackerExtension extends Extension {
             stepCountdown: (id, delta) => this._stepCountdown(id, delta),
             removeCountdown: id => this._removeCountdown(id),
         });
-        this._indicator.update(this._fear, this._max, this._countdowns);
+        this._updateIndicator();
         Main.panel.addToStatusArea(this.uuid, this._indicator);
 
         this._store = new FearStore(state => this._adopt(state));
@@ -469,13 +496,19 @@ export default class FearTrackerExtension extends Extension {
 
     // State written by someone else (or the persisted state at startup):
     // take it over, including max, without writing it back.
-    _adopt({fear, max, countdowns}) {
+    _adopt({fear, max, countdowns, shortRests, longRestAt}) {
         this._max = max;
         this._fear = clamp(fear, 0, max);
         this._countdowns = countdowns;
+        this._shortRests = shortRests;
+        this._longRestAt = longRestAt;
         if (this._settings.get_int('max-fear') !== max)
             this._settings.set_int('max-fear', max);
-        this._indicator.update(this._fear, this._max, this._countdowns);
+        this._updateIndicator();
+    }
+
+    _updateIndicator() {
+        this._indicator.update(this._fear, this._max, this._countdowns, this._shortRests);
     }
 
     _step(delta, fromShortcut) {
@@ -487,8 +520,20 @@ export default class FearTrackerExtension extends Extension {
     }
 
     // Daggerheart: the GM gains 1d4 Fear on a short rest and 1d4 + the
-    // number of players on a long rest.
+    // number of players on a long rest. The party gets SHORT_RESTS short
+    // rests per long rest; a long rest refills them.
     _rest(long) {
+        if (!long && this._shortRests === 0) {
+            this._indicator.showRestResult('No short rests left: take a long rest first');
+            return;
+        }
+        if (long) {
+            this._shortRests = SHORT_RESTS;
+            this._longRestAt = Date.now();
+        } else {
+            this._shortRests--;
+        }
+
         const roll = GLib.random_int_range(1, 5);
         const players = long ? this._settings.get_int('player-count') : 0;
         const before = this._fear;
@@ -499,6 +544,11 @@ export default class FearTrackerExtension extends Extension {
         const capped = gained < roll + players ? ', capped at max' : '';
         this._indicator.showRestResult(
             `${long ? 'Long' : 'Short'} rest: ${dice} → +${gained} Fear${capped}`);
+    }
+
+    _stepShortRests(delta) {
+        this._shortRests = clamp(this._shortRests + delta, 0, SHORT_RESTS);
+        this._apply(this._fear, this._max, false);
     }
 
     _addCountdown(name, start, kind) {
@@ -525,8 +575,14 @@ export default class FearTrackerExtension extends Extension {
     _apply(fear, max, fromShortcut) {
         this._max = max;
         this._fear = clamp(fear, 0, max);
-        this._indicator.update(this._fear, this._max, this._countdowns);
-        this._store.save({fear: this._fear, max: this._max, countdowns: this._countdowns});
+        this._updateIndicator();
+        this._store.save({
+            fear: this._fear,
+            max: this._max,
+            countdowns: this._countdowns,
+            shortRests: this._shortRests,
+            longRestAt: this._longRestAt,
+        });
 
         if (fromShortcut) {
             this._indicator.flash();

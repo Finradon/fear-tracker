@@ -12,6 +12,7 @@ export const MAX_LIMIT = 30;
 export const MAX_COUNTDOWNS = 3;
 export const COUNTDOWN_LIMIT = 30;
 export const NAME_LIMIT = 32;
+export const SHORT_RESTS = 2; // short rests allowed per long rest
 
 const COUNTDOWN_ID = /^[A-Za-z0-9_-]{1,16}$/;
 
@@ -56,8 +57,10 @@ export function normalizeCountdowns(raw) {
 }
 
 /**
- * Validate a parsed fear.json object. Returns {fear, max, updated, countdowns}
- * with clamped values, or null if the object is unusable.
+ * Validate a parsed fear.json object. Returns {fear, max, updated, countdowns,
+ * shortRests, longRestAt} with clamped values, or null if the object is unusable.
+ * shortRests is how many short rests are left before a long rest is due;
+ * longRestAt is the time (unix ms) of the last long rest, 0 if none was taken.
  *
  * @param {*} raw - parsed JSON
  */
@@ -70,12 +73,15 @@ export function normalize(raw) {
         max,
         updated: Number.isInteger(raw.updated) ? raw.updated : 0,
         countdowns: normalizeCountdowns(raw.countdowns),
+        shortRests: Number.isInteger(raw.shortRests)
+            ? clamp(raw.shortRests, 0, SHORT_RESTS) : SHORT_RESTS,
+        longRestAt: Number.isInteger(raw.longRestAt) && raw.longRestAt > 0 ? raw.longRestAt : 0,
     };
 }
 
 export class FearStore {
     /**
-     * @param {Function} onExternalChange - called with {fear, max, updated, countdowns}
+     * @param {Function} onExternalChange - called with the normalized state
      *   when another process (e.g. scripts/set_fear.py) rewrites fear.json
      */
     constructor(onExternalChange) {
@@ -117,10 +123,10 @@ export class FearStore {
      * Persist a new state. Writes are serialized and coalesced, so rapid
      * key presses never interleave and the last value always wins.
      *
-     * @param {object} state - {fear, max, countdowns}
+     * @param {object} state - {fear, max, countdowns, shortRests, longRestAt}
      */
-    save({fear, max, countdowns}) {
-        this._pending = {fear, max, updated: Date.now(), countdowns};
+    save({fear, max, countdowns, shortRests, longRestAt}) {
+        this._pending = {fear, max, updated: Date.now(), countdowns, shortRests, longRestAt};
         if (!this._writing)
             this._flush().catch(e => console.error(`fear-tracker: write failed: ${e.message}`));
     }

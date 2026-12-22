@@ -27,6 +27,16 @@
   spacing: 6px;
 }
 
+.fear-tracker-rest-row {
+  spacing: 6px;
+}
+
+.fear-tracker-rest-dots {
+  color: #4ade80;
+  font-size: 1.1em;
+  padding-right: 4px;
+}
+
 .fear-tracker-button {
   min-height: 24px;
   padding: 6px 12px;

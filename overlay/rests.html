@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="ember">
+<head>
+<meta charset="utf-8">
+<title>Rests</title>
+<!--
+  Daggerheart rest overlay for an OBS Browser Source: one green dot per short rest
+  left (2 per long rest) and a larger dot for the long rest. A long rest surges and
+  refills the short rests; a short rest gutters one out.
+  Query params (all optional):
+    theme=ember|frost|blood (backing plate only)   size=xs|sm|md|lg|xl|<px>
+    align=left|center|right   valign=top|center|bottom   label=0|1   plate=0|1
+    motion=0|1   poll=<ms>   bg=<hex, preview only>
+  Recommended source size for size=md: 340 x 100.
+-->
+<style>
+  /* Plate colours per theme: keep in sync with overlay.html. The dots are green in every theme. */
+  :root {
+    --u: 48px;
+    --justify: flex-start;
+    --valign: flex-start;
+
+    --core: #22c55e;
+    --hot: #dcfce7;
+    --deep: #14532d;
+    --glow: rgba(34, 197, 94, 0.75);
+    --rim: rgba(160, 235, 185, 0.55);
+    --shell: rgba(4, 20, 10, 0.6);
+    --text: #dcfce7;
+
+    --plate: rgba(12, 4, 18, 0.55);
+    --plate-edge: rgba(200, 120, 255, 0.22);
+  }
+  [data-theme="frost"] {
+    --plate: rgba(4, 10, 22, 0.55);
+    --plate-edge: rgba(120, 200, 255, 0.22);
+  }
+  [data-theme="blood"] {
+    --plate: rgba(18, 4, 4, 0.55);
+    --plate-edge: rgba(255, 110, 110, 0.2);
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+  }
+  body {
+    display: flex;
+    align-items: var(--valign);
+    justify-content: var(--justify);
+    box-sizing: border-box;
+    padding: calc(var(--u) * 0.25);
+    font-family: "Cinzel", "Cormorant SC", "Trajan Pro", "Palatino Linotype", "Book Antiqua",
+                 Palatino, "URW Palladio L", Georgia, serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+
+  .rests {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--u) * 0.35);
+    padding: calc(var(--u) * 0.16) calc(var(--u) * 0.5) calc(var(--u) * 0.16) calc(var(--u) * 0.16);
+    border-radius: var(--u);
+    background: var(--plate);
+    box-shadow: inset 0 0 0 1px var(--plate-edge), 0 0 calc(var(--u) * 0.25) rgba(0, 0, 0, 0.35);
+    opacity: 0;
+    transition: opacity 0.8s ease;
+  }
+  .rests.ready { opacity: 1; }
+  .align-right .rests {
+    flex-direction: row-reverse;
+    padding: calc(var(--u) * 0.16) calc(var(--u) * 0.16) calc(var(--u) * 0.16) calc(var(--u) * 0.5);
+  }
+  .no-plate .rests { background: none; box-shadow: none; }
+  .no-label .rests { padding: calc(var(--u) * 0.16); }
+  .no-label .label { display: none; }
+
+  .dots {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: calc(var(--u) * 0.3);
+  }
+  .align-right .dots { flex-direction: row-reverse; }
+
+  .dot {
+    position: relative;
+    flex: none;
+    width: calc(var(--u) * 0.6);
+    height: calc(var(--u) * 0.6);
+    z-index: 1;
+  }
+  .dot.long {
+    width: var(--u);
+    height: var(--u);
+  }
+  .dot i {
+    position: absolute;
+    display: block;
+    border-radius: 50%;
+  }
+  .dot .glow {
+    inset: -40%;
+    background: radial-gradient(circle, var(--glow) 0%, transparent 62%);
+    opacity: 0;
+    transition: opacity 0.35s ease;
+  }
+  .dot .shell {
+    inset: 6%;
+    border: max(1.5px, calc(var(--u) * 0.045)) solid var(--rim);
+    background: var(--shell);
+  }
+  .dot .core {
+    inset: 18%;
+    background: radial-gradient(circle at 40% 35%, var(--hot) 0%, var(--core) 45%, var(--deep) 100%);
+    box-shadow: 0 0 calc(var(--u) * 0.18) var(--core);
+    opacity: 0;
+    transform: scale(0.5);
+    transition: opacity 0.35s ease, transform 0.35s ease;
+  }
+  .dot .ring {
+    inset: -10%;
+    border: max(1.5px, calc(var(--u) * 0.04)) solid var(--hot);
+    box-shadow: 0 0 calc(var(--u) * 0.25) var(--core);
+    opacity: 0;
+  }
+  .dot.on .core { opacity: 1; transform: scale(1); }
+  .dot.on .glow { opacity: 0.55; }
+  /* The long rest is always available. */
+  .dot.long .core { opacity: 1; transform: scale(1); }
+  .dot.long .glow { opacity: 0.5; }
+  /* No short rests left: the long rest is next. */
+  .dot.long.due .glow { animation: due 2.4s ease-in-out infinite; }
+
+  .label {
+    color: var(--text);
+    font-size: calc(var(--u) * 0.36);
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    text-shadow: 0 0 calc(var(--u) * 0.15) var(--glow), 0 1px 2px #000, 0 0 1px #000;
+    white-space: nowrap;
+  }
+
+  /* Long rest: the big dot surges, a wave runs along the row, the short rests refill. */
+  .dot.long.surge .core { animation: surge 0.9s cubic-bezier(0.2, 0.8, 0.3, 1); }
+  .dot.long.surge .ring { animation: ring 0.9s ease-out; }
+  .dot.long.surge .glow { animation: flash 1.1s ease-out; }
+  .flow {
+    position: absolute;
+    top: 50%;
+    left: calc(var(--u) * 0.5);
+    right: calc(var(--u) * 0.3);
+    height: calc(var(--u) * 0.14);
+    margin-top: calc(var(--u) * -0.07);
+    border-radius: 99px;
+    background: linear-gradient(90deg, transparent, var(--hot) 45%, var(--core) 60%, transparent);
+    background-size: 50% 100%;
+    background-repeat: no-repeat;
+    filter: drop-shadow(0 0 calc(var(--u) * 0.12) var(--core));
+    opacity: 0;
+    z-index: 0;
+  }
+  .align-right .flow { left: calc(var(--u) * 0.3); right: calc(var(--u) * 0.5); transform: scaleX(-1); }
+  .dots.flowing .flow { animation: flow 0.75s ease-in 0.15s both; }
+  .dot.refill .core { animation: refill 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) var(--d, 0s) both; }
+  .dot.refill .ring { animation: ring 0.7s ease-out var(--d, 0s) both; }
+
+  /* Short rest: one dot flares and gutters out. */
+  .dot.spend .core { animation: spend 0.7s ease-in both; }
+  .dot.spend .ring { animation: ring 0.7s ease-out; }
+
+  @keyframes surge {
+    0% { transform: scale(1); filter: brightness(1); }
+    25% { transform: scale(1.3); filter: brightness(2.4); }
+    100% { transform: scale(1); filter: brightness(1); }
+  }
+  @keyframes ring {
+    0% { opacity: 0; transform: scale(0.5); }
+    20% { opacity: 1; }
+    100% { opacity: 0; transform: scale(1.9); }
+  }
+  @keyframes flash {
+    0% { opacity: 0.5; transform: scale(1); }
+    20% { opacity: 1; transform: scale(1.5); }
+    100% { opacity: 0.5; transform: scale(1); }
+  }
+  @keyframes flow {
+    0% { opacity: 1; background-position: -100% 0; }
+    85% { opacity: 1; }
+    100% { opacity: 0; background-position: 200% 0; }
+  }
+  @keyframes refill {
+    0% { opacity: 0; transform: scale(0.2); filter: brightness(3); }
+    55% { opacity: 1; transform: scale(1.35); filter: brightness(2); }
+    100% { opacity: 1; transform: scale(1); filter: brightness(1); }
+  }
+  @keyframes spend {
+    0% { opacity: 1; transform: scale(1); filter: brightness(1); }
+    25% { opacity: 1; transform: scale(1.25); filter: brightness(2.5); }
+    100% { opacity: 0; transform: scale(0.3); filter: brightness(0.6); }
+  }
+  @keyframes due {
+    0%, 100% { opacity: 0.45; transform: scale(0.95); }
+    50% { opacity: 1; transform: scale(1.15); }
+  }
+
+  .still *, .still *::after { animation: none !important; transition: none !important; }
+</style>
+</head>
+<body>
+<div class="rests" id="rests" role="status" aria-live="polite">
+  <div class="dots" id="dots">
+    <i class="flow"></i>
+    <div class="dot long" id="long"><i class="glow"></i><i class="shell"></i><i class="core"></i><i class="ring"></i></div>
+  </div>
+  <div class="label">Rests</div>
+</div>
+<script>
+(() => {
+  'use strict';
+
+  // Same limit as fearstate.SHORT_RESTS.
+  const SHORT_RESTS = 2;
+  const REFILL_DELAY_MS = 350; // after the long-rest surge starts
+  const STAGGER_MS = 250;
+
+  const SIZES = {xs: 28, sm: 36, md: 48, lg: 64, xl: 84};
+  const THEMES = ['ember', 'frost', 'blood'];
+  const ALIGN = {left: 'flex-start', center: 'center', right: 'flex-end'};
+  const VALIGN = {top: 'flex-start', center: 'center', bottom: 'flex-end'};
+
+  const params = new URLSearchParams(location.search);
+  const root = document.documentElement;
+  const body = document.body;
+  const restsEl = document.getElementById('rests');
+  const dotsEl = document.getElementById('dots');
+  const longDot = document.getElementById('long');
+
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const flag = (name, dflt) => (params.has(name) ? params.get(name) !== '0' : dflt);
+
+  const theme = params.get('theme');
+  root.dataset.theme = THEMES.includes(theme) ? theme : 'ember';
+
+  const sizeParam = params.get('size') || 'md';
+  const sizePx = SIZES[sizeParam] ?? clamp(parseInt(sizeParam, 10) || SIZES.md, 12, 300);
+  root.style.setProperty('--u', sizePx + 'px');
+  const align = ALIGN[params.get('align')] ? params.get('align') : 'left';
+  root.style.setProperty('--justify', ALIGN[align]);
+  root.style.setProperty('--valign', VALIGN[params.get('valign')] || VALIGN.top);
+
+  const bg = params.get('bg');
+  if (bg && /^[0-9a-f]{3,8}$/i.test(bg))
+    body.style.background = '#' + bg;
+
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motion = flag('motion', !reducedMotion);
+  body.classList.add('align-' + align);
+  body.classList.toggle('no-label', !flag('label', true));
+  body.classList.toggle('no-plate', !flag('plate', true));
+  body.classList.toggle('still', !motion);
+
+  const pollMs = clamp(parseInt(params.get('poll'), 10) || 300, 100, 5000);
+
+  const shorts = Array.from({length: SHORT_RESTS}, () => {
+    const dot = document.createElement('div');
+    dot.className = 'dot short';
+    dot.innerHTML = '<i class="glow"></i><i class="shell"></i><i class="core"></i><i class="ring"></i>';
+    dotsEl.append(dot);
+    return dot;
+  });
+
+  function restart(el, cls) {
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+  }
+
+  function refill(dot, delayMs) {
+    dot.classList.remove('spend');
+    dot.style.setProperty('--d', delayMs + 'ms');
+    restart(dot, 'refill');
+  }
+
+  let shown = null; // {shortRests, longRestAt}
+
+  function render(s) {
+    const animate = shown !== null && motion;
+    const prev = shown ? shown.shortRests : s.shortRests;
+    const longRest = animate && s.longRestAt !== shown.longRestAt && s.longRestAt > 0;
+
+    shorts.forEach((dot, i) => {
+      const on = i < s.shortRests;
+      dot.classList.toggle('on', on);
+      // refill holds the lit look (fill-mode both), so unlit dots drop it.
+      if (!on)
+        dot.classList.remove('refill');
+    });
+    longDot.classList.toggle('due', s.shortRests === 0);
+
+    if (longRest) {
+      restart(longDot, 'surge');
+      restart(dotsEl, 'flowing');
+      shorts.forEach((dot, i) => {
+        if (i < s.shortRests)
+          refill(dot, REFILL_DELAY_MS + i * STAGGER_MS);
+      });
+    } else if (animate) {
+      for (let i = prev; i < s.shortRests; i++)
+        refill(shorts[i], (i - prev) * STAGGER_MS);
+      for (let i = s.shortRests; i < prev; i++) {
+        shorts[i].classList.remove('refill');
+        restart(shorts[i], 'spend');
+      }
+    }
+
+    restsEl.setAttribute('aria-label', s.shortRests === 0
+      ? 'No short rests left, long rest due'
+      : s.shortRests + ' of ' + SHORT_RESTS + ' short rests left');
+    shown = s;
+  }
+
+  dotsEl.addEventListener('animationend', e => {
+    const dot = e.target.closest('.dot');
+    if (e.animationName === 'refill')
+      dot?.classList.remove('refill');
+    else if (e.animationName === 'spend')
+      dot?.classList.remove('spend');
+    else if (e.animationName === 'surge')
+      dot?.classList.remove('surge');
+    else if (e.animationName === 'flow')
+      dotsEl.classList.remove('flowing');
+  });
+
+  function sanitize(raw) {
+    if (!raw || !Number.isInteger(raw.fear))
+      return null;
+    return {
+      shortRests: Number.isInteger(raw.shortRests) ? clamp(raw.shortRests, 0, SHORT_RESTS) : SHORT_RESTS,
+      longRestAt: Number.isInteger(raw.longRestAt) && raw.longRestAt > 0 ? raw.longRestAt : 0,
+    };
+  }
+
+  let lastKey = null;
+
+  async function poll() {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), Math.max(1000, pollMs * 3));
+    try {
+      const res = await fetch('state', {cache: 'no-store', signal: ctrl.signal});
+      if (res.ok) {
+        const state = sanitize(await res.json());
+        const key = state && JSON.stringify(state);
+        if (state && key !== lastKey) {
+          render(state);
+          lastKey = key;
+          restsEl.classList.add('ready');
+        }
+      }
+    } catch {
+      // Server unreachable or bad response: keep showing the last state.
+    } finally {
+      clearTimeout(timer);
+      setTimeout(poll, pollMs);
+    }
+  }
+
+  poll();
+})();
+</script>
+</body>
+</html>
