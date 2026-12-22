@@ -12,11 +12,11 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {
-    COUNTDOWN_LIMIT, FearStore, MAX_COUNTDOWNS, NAME_LIMIT, SHORT_RESTS, clamp, pipText,
+    COUNTDOWN_LIMIT, FearStore, MAX_COUNTDOWNS, MONTHS, NAME_LIMIT, SHORT_RESTS, clamp,
+    daysInMonth, normalizeDate, pipText,
 } from './state.js';
 import {tableUrl} from './table.js';
 
-const GRID_COLUMNS = 7;
 const FLASH_MS = 450;
 const DEFAULT_COUNTDOWN_START = 6;
 
@@ -32,8 +32,9 @@ function contentItem() {
 const FearIndicator = GObject.registerClass(
 class FearIndicator extends PanelMenu.Button {
     /**
-     * @param {object} actions - {step(delta), set(value), reset(), shortRest(), longRest(),
-     *   stepShortRests(delta), openPrefs(), quit(), tableUrl() (null while the table view is off),
+     * @param {object} actions - {step(delta), shortRest(), longRest(), stepShortRests(delta),
+     *   stepDay(delta), stepMonth(delta), openPrefs(), quit(),
+     *   tableUrl() (null while the table view is off),
      *   addCountdown(name, start, kind), stepCountdown(id, delta), removeCountdown(id)}
      */
     _init(actions) {
@@ -41,7 +42,6 @@ class FearIndicator extends PanelMenu.Button {
         this._actions = actions;
         this._flashId = 0;
         this._rowsIdleId = 0;
-        this._gridMax = -1;
         this._countdowns = [];
         this._countdownKey = null;
         this._countdownRows = new Map();
@@ -60,6 +60,7 @@ class FearIndicator extends PanelMenu.Button {
 
     _buildMenu() {
         const header = contentItem();
+        const headerRow = new St.BoxLayout({x_expand: true, style_class: 'fear-tracker-header'});
         const headerBox = new St.BoxLayout({
             orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
@@ -68,19 +69,18 @@ class FearIndicator extends PanelMenu.Button {
         this._pips = new St.Label({style_class: 'fear-tracker-pips'});
         headerBox.add_child(this._title);
         headerBox.add_child(this._pips);
-        header.add_child(headerBox);
+        headerRow.add_child(headerBox);
+        for (const [icon, name, delta] of [
+            ['list-remove-symbolic', 'Decrease Fear', -1],
+            ['list-add-symbolic', 'Increase Fear', 1],
+        ]) {
+            const button = this._makeButton({icon_name: icon}, name,
+                () => this._actions.step(delta), 'fear-tracker-small');
+            button.y_align = Clutter.ActorAlign.CENTER;
+            headerRow.add_child(button);
+        }
+        header.add_child(headerRow);
         this.menu.addMenuItem(header);
-
-        const controls = contentItem();
-        const controlBox = new St.BoxLayout({x_expand: true, style_class: 'fear-tracker-controls'});
-        controlBox.add_child(this._makeButton({icon_name: 'list-remove-symbolic'},
-            'Decrease Fear', () => this._actions.step(-1)));
-        controlBox.add_child(this._makeButton({icon_name: 'list-add-symbolic'},
-            'Increase Fear', () => this._actions.step(1)));
-        controlBox.add_child(this._makeButton({label: 'Reset'},
-            'Reset Fear to 0', () => this._actions.reset()));
-        controls.add_child(controlBox);
-        this.menu.addMenuItem(controls);
 
         const rests = contentItem();
         const restBox = new St.BoxLayout({
@@ -120,17 +120,17 @@ class FearIndicator extends PanelMenu.Button {
         rests.add_child(restBox);
         this.menu.addMenuItem(rests);
 
-        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('Set value'));
-
-        const gridItem = contentItem();
-        this._grid = new St.BoxLayout({
-            orientation: Clutter.Orientation.VERTICAL,
+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('Date'));
+        const date = contentItem();
+        const dateBox = new St.BoxLayout({
             x_expand: true,
-            style_class: 'fear-tracker-grid',
+            x_align: Clutter.ActorAlign.CENTER,
+            style_class: 'fear-tracker-date',
         });
-        gridItem.add_child(this._grid);
-        this.menu.addMenuItem(gridItem);
-        this._numberButtons = [];
+        this._dayLabel = this._addDateColumn(dateBox, 'day', delta => this._actions.stepDay(delta));
+        this._monthLabel = this._addDateColumn(dateBox, 'month', delta => this._actions.stepMonth(delta));
+        date.add_child(dateBox);
+        this.menu.addMenuItem(date);
 
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('Countdowns'));
         this._countdownSection = new PopupMenu.PopupMenuSection();
@@ -152,6 +152,26 @@ class FearIndicator extends PanelMenu.Button {
         this.menu.addAction('Preferences', () => this._actions.openPrefs());
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this.menu.addAction('Quit Fear Tracker', () => this._actions.quit());
+    }
+
+    // One column of the date picker, like in a clock app: a button above and
+    // below the value. Returns the value's label.
+    _addDateColumn(box, unit, step) {
+        const column = new St.BoxLayout({
+            orientation: Clutter.Orientation.VERTICAL,
+            style_class: `fear-tracker-date-column ${unit}`,
+        });
+        const label = new St.Label({
+            x_align: Clutter.ActorAlign.CENTER,
+            style_class: 'fear-tracker-date-value',
+        });
+        column.add_child(this._makeButton({icon_name: 'go-up-symbolic'},
+            `Next ${unit}`, () => step(1), 'fear-tracker-small'));
+        column.add_child(label);
+        column.add_child(this._makeButton({icon_name: 'go-down-symbolic'},
+            `Previous ${unit}`, () => step(-1), 'fear-tracker-small'));
+        box.add_child(column);
+        return label;
     }
 
     refreshTableUrl() {
@@ -246,40 +266,15 @@ class FearIndicator extends PanelMenu.Button {
         return button;
     }
 
-    _rebuildGrid(max) {
-        this._grid.destroy_all_children();
-        this._numberButtons = [];
-        let row = null;
-        for (let value = 0; value <= max; value++) {
-            if (value % GRID_COLUMNS === 0) {
-                row = new St.BoxLayout({style_class: 'fear-tracker-grid-row'});
-                this._grid.add_child(row);
-            }
-            const button = new St.Button({
-                style_class: 'button fear-tracker-number',
-                label: `${value}`,
-                can_focus: true,
-                accessible_name: `Set Fear to ${value}`,
-            });
-            button.connect('clicked', () => this._actions.set(value));
-            row.add_child(button);
-            this._numberButtons.push(button);
-        }
-        this._gridMax = max;
-    }
-
-    update(fear, max, countdowns, shortRests) {
+    update(fear, max, countdowns, shortRests, date) {
         this._label.text = `Fear ${fear}`;
+        this._dayLabel.text = `${date.day}.`;
+        this._monthLabel.text = MONTHS[date.month - 1];
         this._restDots.text = `${'●'.repeat(shortRests)}${'○'.repeat(SHORT_RESTS - shortRests)}`;
         // St styles a non-reactive button as :insensitive (dimmed).
         this._shortRestButton.reactive = shortRests > 0;
         this._title.text = `Fear ${fear} / ${max}`;
         this._pips.text = pipText(fear, max);
-        if (max !== this._gridMax)
-            this._rebuildGrid(max);
-        this._numberButtons.forEach((button, value) => {
-            button.checked = value === fear;
-        });
         this._updateCountdowns(countdowns);
     }
 
@@ -395,16 +390,18 @@ export default class FearTrackerExtension extends Extension {
         this._countdowns = [];
         this._shortRests = SHORT_RESTS;
         this._longRestAt = 0;
+        this._date = normalizeDate(null);
+        this._pickedDay = this._date.day;
         this._osdIcon = Gio.FileIcon.new(
             this.dir.get_child('icons').get_child('fear-symbolic.svg'));
 
         this._indicator = new FearIndicator({
             step: delta => this._step(delta, false),
-            set: value => this._set(value, false),
-            reset: () => this._set(0, false),
             shortRest: () => this._rest(false),
             longRest: () => this._rest(true),
             stepShortRests: delta => this._stepShortRests(delta),
+            stepDay: delta => this._stepDay(delta),
+            stepMonth: delta => this._stepMonth(delta),
             openPrefs: () => this.openPreferences(),
             quit: () => this._quit(),
             tableUrl: () => (this._settings.get_boolean('table-view')
@@ -496,19 +493,22 @@ export default class FearTrackerExtension extends Extension {
 
     // State written by someone else (or the persisted state at startup):
     // take it over, including max, without writing it back.
-    _adopt({fear, max, countdowns, shortRests, longRestAt}) {
+    _adopt({fear, max, countdowns, shortRests, longRestAt, date}) {
         this._max = max;
         this._fear = clamp(fear, 0, max);
         this._countdowns = countdowns;
         this._shortRests = shortRests;
         this._longRestAt = longRestAt;
+        this._date = date;
+        this._pickedDay = date.day;
         if (this._settings.get_int('max-fear') !== max)
             this._settings.set_int('max-fear', max);
         this._updateIndicator();
     }
 
     _updateIndicator() {
-        this._indicator.update(this._fear, this._max, this._countdowns, this._shortRests);
+        this._indicator.update(this._fear, this._max, this._countdowns, this._shortRests,
+            this._date);
     }
 
     _step(delta, fromShortcut) {
@@ -551,6 +551,29 @@ export default class FearTrackerExtension extends Extension {
         this._apply(this._fear, this._max, false);
     }
 
+    // One day on or back; past either end of a month the month turns too.
+    _stepDay(delta) {
+        let {day, month} = this._date;
+        day += delta;
+        if (day > daysInMonth(month)) {
+            month = month % MONTHS.length + 1;
+            day = 1;
+        } else if (day < 1) {
+            month = month === 1 ? MONTHS.length : month - 1;
+            day = daysInMonth(month);
+        }
+        this._pickedDay = day;
+        this._date = {day, month};
+        this._apply(this._fear, this._max, false);
+    }
+
+    _stepMonth(delta) {
+        const month = (this._date.month - 1 + delta + MONTHS.length) % MONTHS.length + 1;
+        // Namenloser is short: go back to the picked day once the month has it again.
+        this._date = {day: Math.min(this._pickedDay, daysInMonth(month)), month};
+        this._apply(this._fear, this._max, false);
+    }
+
     _addCountdown(name, start, kind) {
         if (this._countdowns.length >= MAX_COUNTDOWNS)
             return;
@@ -582,6 +605,7 @@ export default class FearTrackerExtension extends Extension {
             countdowns: this._countdowns,
             shortRests: this._shortRests,
             longRestAt: this._longRestAt,
+            date: this._date,
         });
 
         if (fromShortcut) {

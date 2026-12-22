@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0c0410">
 <title>Fear Tracker</title>
 <!--
-  Full-screen table view of Fear, rests and countdowns, for a phone or tablet the players
+  Full-screen table view of Fear, the date, rests and countdowns, for a phone or tablet the players
   can see at the table. Served to the local network when "Table view" is on.
   Query params (all optional):
     theme=ember|frost|blood   motion=0|1   poll=<ms>
@@ -123,6 +123,38 @@
     gap: 4vmin;
     line-height: 1;
   }
+  .date {
+    display: flex;
+    justify-content: center;
+    gap: 0.35em;
+    width: 100%;
+    margin: -0.25em 0;
+    overflow: hidden;
+    font-size: clamp(1rem, 5vmin, 2rem);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: 0.12em;
+    line-height: 1.5;
+    white-space: nowrap;
+    opacity: 0.85;
+  }
+  /* Day and month slide like in date.html; the line's box clips them.
+     --dir: 1 when time moves on (everything slides up), -1 when it goes back (down). */
+  .slot {
+    position: relative;
+    flex: none;
+    transition: width 0.3s ease var(--wait, 0s);
+  }
+  .slot span {
+    display: block;
+    width: max-content;
+  }
+  .slot .old {
+    position: absolute;
+    inset: 0 auto auto 0;
+  }
+  .slot.roll .new { animation: roll-in 0.55s cubic-bezier(0.45, 0, 0.2, 1) both; }
+  .slot.roll .old { animation: roll-out 0.55s cubic-bezier(0.45, 0, 0.2, 1) both; }
   .fear-title {
     font-size: clamp(1.4rem, 8vmin, 3.5rem);
     font-weight: 600;
@@ -203,9 +235,8 @@
   }
   .rest-row {
     display: flex;
-    align-items: center;
-    gap: 4vmin;
-    padding: 3vmin 4vmin 3vmin 3vmin;
+    justify-content: center;
+    padding: 3vmin;
     border-radius: 4vmin;
     background: var(--plate);
     box-shadow: inset 0 0 0 1px rgba(120, 230, 160, 0.22);
@@ -281,15 +312,6 @@
     z-index: 0;
   }
   .rdots.flowing .flow { animation: flow 0.75s ease-in 0.15s both; }
-  .rest-meta {
-    flex: 1;
-    min-width: 0;
-    font-size: clamp(0.9rem, 4.4vmin, 1.5rem);
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    opacity: 0.85;
-  }
-  .rests.due .rest-meta { color: var(--hot); opacity: 1; font-weight: 700; }
 
   /* ---- Countdowns ---- */
   .cds {
@@ -418,6 +440,14 @@
     50% { opacity: 1; transform: rotate(45deg) scale(1.3); filter: brightness(2); }
     100% { opacity: 1; transform: rotate(45deg) scale(1); filter: brightness(1); }
   }
+  @keyframes roll-in {
+    0% { transform: translateY(calc(var(--dir) * 100%)); }
+    100% { transform: none; }
+  }
+  @keyframes roll-out {
+    0% { transform: none; }
+    100% { transform: translateY(calc(var(--dir) * -100%)); }
+  }
   @keyframes bump {
     0% { transform: scale(1.25); }
     100% { transform: scale(1); }
@@ -471,6 +501,7 @@
 <body>
 <main class="board" id="board">
   <section class="fear" role="status" aria-live="polite" id="fearPanel">
+    <div class="date" id="date"><div class="slot" id="day"></div><div class="slot" id="month"></div></div>
     <div class="fear-head">
       <span class="fear-title">Fear</span>
       <span class="fear-count"><b id="fear">0</b><small>/ <span id="max">12</span></small></span>
@@ -485,7 +516,6 @@
           <i class="flow"></i>
           <div class="rdot long" id="longDot"><i class="glow"></i><i class="shell"></i><i class="core"></i><i class="ring"></i></div>
         </div>
-        <div class="rest-meta" id="restMeta"></div>
       </div>
     </div>
     <h2>Countdowns</h2>
@@ -506,6 +536,10 @@
   const COUNTDOWN_LIMIT = 30;
   const NAME_LIMIT = 32;
   const SHORT_RESTS = 2;
+  const MONTHS = [
+    'Praios', 'Rondra', 'Efferd', 'Travia', 'Boron', 'Hesinde', 'Firun',
+    'Tsa', 'Phex', 'Peraine', 'Ingerimm', 'Rahja', 'Namenloser',
+  ];
   const ID_RE = /^[A-Za-z0-9_-]{1,16}$/;
   const THEMES = ['ember', 'frost', 'blood'];
   const STAGGER_MS = 60;
@@ -590,6 +624,56 @@
       layoutPips(shownFear.max);
   });
 
+  // ---- Date ----
+  const DAYS_IN_YEAR = 365;
+  const dayOfYear = d => (d.month - 1) * 30 + d.day;
+  let shownDate = null;
+
+  function setSlot(slot, text, dir) {
+    const current = slot.querySelector('.new');
+    if (current?.textContent === text)
+      return;
+    const next = document.createElement('span');
+    next.className = 'new';
+    next.textContent = text;
+    slot.classList.remove('roll');
+    if (current && dir && motion) {
+      current.className = 'old';
+      current.setAttribute('aria-hidden', 'true');
+      slot.style.setProperty('--dir', dir);
+      slot.replaceChildren(current, next);
+      slot.classList.add('roll');
+    } else {
+      slot.replaceChildren(next);
+    }
+    // Shrinking waits until the old value is mostly out. The width is in em, so it
+    // still fits when the font size changes with the screen (rotation, full screen).
+    const em = parseFloat(getComputedStyle(slot).fontSize);
+    const width = next.getBoundingClientRect().width;
+    slot.style.setProperty('--wait', width < slot.getBoundingClientRect().width ? '0.25s' : '0s');
+    slot.style.width = `${width / em}em`;
+  }
+
+  for (const slot of [$('day'), $('month')]) {
+    slot.addEventListener('animationend', e => {
+      if (e.animationName === 'roll-out')
+        e.target.remove();
+      else if (e.animationName === 'roll-in')
+        slot.classList.remove('roll');
+    });
+  }
+
+  function renderDate(date) {
+    let dir = 0;
+    if (shownDate) {
+      const ahead = (dayOfYear(date) - dayOfYear(shownDate) + DAYS_IN_YEAR) % DAYS_IN_YEAR;
+      dir = ahead <= DAYS_IN_YEAR / 2 ? 1 : -1;
+    }
+    setSlot($('day'), `${date.day}.`, dir);
+    setSlot($('month'), MONTHS[date.month - 1], dir);
+    shownDate = date;
+  }
+
   // ---- Rests ----
   const REFILL_DELAY_MS = 350;
   const REST_STAGGER_MS = 250;
@@ -636,9 +720,6 @@
     }
     const due = shortRests === 0;
     longDot.classList.toggle('due', due);
-    restsEl.classList.toggle('due', due);
-    $('restMeta').textContent = due ? 'Long rest due'
-      : `${shortRests} of ${SHORT_RESTS} short rest${SHORT_RESTS === 1 ? '' : 's'} left`;
     restsEl.setAttribute('aria-label', due ? 'No short rests left, long rest due'
       : `${shortRests} of ${SHORT_RESTS} short rests left`);
     shownRests = {shortRests, longRestAt};
@@ -718,6 +799,12 @@
   }
 
   // ---- State ----
+  function sanitizeDate(raw) {
+    const month = Number.isInteger(raw?.month) ? clamp(raw.month, 1, MONTHS.length) : 1;
+    const days = month === MONTHS.length ? 5 : 30;
+    return {day: Number.isInteger(raw?.day) ? clamp(raw.day, 1, days) : 1, month};
+  }
+
   function sanitize(raw) {
     if (!raw || !Number.isInteger(raw.fear))
       return null;
@@ -747,6 +834,7 @@
       countdowns,
       shortRests: Number.isInteger(raw.shortRests) ? clamp(raw.shortRests, 0, SHORT_RESTS) : SHORT_RESTS,
       longRestAt: Number.isInteger(raw.longRestAt) && raw.longRestAt > 0 ? raw.longRestAt : 0,
+      date: sanitizeDate(raw.date),
     };
   }
 
@@ -766,6 +854,7 @@
           if (key !== lastKey) {
             const animate = lastKey !== null;
             renderFear(state.fear, state.max);
+            renderDate(state.date);
             renderRests(state.shortRests, state.longRestAt);
             renderCountdowns(state.countdowns, animate);
             lastKey = key;

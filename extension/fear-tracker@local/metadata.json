@@ -1,7 +1,7 @@
 {
   "uuid": "fear-tracker@local",
   "name": "Fear Tracker",
-  "description": "Track the Daggerheart GM's Fear, rests and countdowns from the top bar and publish them to ~/.config/fear-tracker/ for OBS overlays.",
+  "description": "Track the Daggerheart GM's Fear, rests, countdowns and the in-game date from the top bar and publish them to ~/.config/fear-tracker/ for OBS overlays.",
   "shell-version": [
     "51"
   ],

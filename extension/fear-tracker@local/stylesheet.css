@@ -8,6 +8,10 @@
   text-shadow: 0 0 6px rgba(214, 64, 255, 0.9);
 }
 
+.fear-tracker-header {
+  spacing: 6px;
+}
+
 .fear-tracker-title {
   font-weight: bold;
   font-size: 1.15em;
@@ -37,28 +41,30 @@
   padding-right: 4px;
 }
 
+.fear-tracker-date {
+  spacing: 12px;
+}
+
+.fear-tracker-date-column {
+  spacing: 4px;
+}
+
+.fear-tracker-date-column.day {
+  width: 5em;
+}
+
+.fear-tracker-date-column.month {
+  width: 10em;
+}
+
+.fear-tracker-date-value {
+  font-weight: bold;
+  font-size: 1.4em;
+}
+
 .fear-tracker-button {
   min-height: 24px;
   padding: 6px 12px;
-}
-
-.fear-tracker-grid {
-  spacing: 6px;
-}
-
-.fear-tracker-grid-row {
-  spacing: 6px;
-}
-
-.fear-tracker-number {
-  min-width: 32px;
-  min-height: 24px;
-  padding: 4px 0;
-}
-
-.fear-tracker-number:checked {
-  background-color: #8a2be2;
-  color: #ffffff;
 }
 
 .fear-tracker-small {

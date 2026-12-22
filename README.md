@@ -1,6 +1,6 @@
 # Fear Tracker
 
-A **Fear**, **rest** and **countdown** tracker for GMs running [Daggerheart](https://www.daggerheart.com/)
+A **Fear**, **rest**, **countdown** and **in-game date** tracker for GMs running [Daggerheart](https://www.daggerheart.com/)
 over video calls. You change Fear and countdowns from the GNOME top bar (Fear also by keyboard
 shortcut), and your players see them as small glowing overlays in your webcam feed, composited
 by OBS and sent to Zoom (or any other call app) through the OBS Virtual Camera. When you play in
@@ -22,17 +22,19 @@ countdowns are gold. A countdown that reaches 0 bursts and stays lit until you d
 
 **Features**
 
-- GNOME Shell extension with a `Fear N` top-bar button. Its menu has −, + and Reset buttons,
-  Short Rest and Long Rest buttons that roll Fear for you and track the short rests left, a
-  grid to set an exact value, preferences, and Quit.
+- GNOME Shell extension with a `Fear N` top-bar button. Its menu has − and + buttons,
+  Short Rest and Long Rest buttons that roll Fear for you and track the short rests left,
+  preferences, and Quit.
 - Global keyboard shortcuts with an on-screen confirmation. The shortcuts are configurable.
 - A configurable maximum (default 12). The value persists across restarts.
 - Up to 3 named countdowns at a time, each either a consequence or a progress countdown. You
   add, tick and delete them right in the top-bar menu.
 - A rest tracker: 2 short rests per long rest, shown as green dots next to a larger long-rest
   dot. A long rest refills the short rests with an animation.
-- Three transparent overlay pages built for OBS Browser Sources (Fear, countdowns and rests),
-  with three themes, five sizes, alignment options and CSS-only animations.
+- An in-game date in the Aventurian calendar (Praios to Namenloser), set with a clock-style
+  day and month picker.
+- Four transparent overlay pages built for OBS Browser Sources (Fear, countdowns, rests and
+  the date), with three themes, five sizes, alignment options and CSS-only animations.
 - A full-screen table view for a phone or tablet at the table (in-person play). You switch it
   on in the preferences, and it is the only page shared on your local network.
 - A tiny local server (Python standard library only) that is bound to `127.0.0.1`.
@@ -138,9 +140,11 @@ gnome-extensions info fear-tracker@local    # State: ACTIVE
    while there are no countdowns.
 4. For rests, add a third **Browser** source with the URL `http://127.0.0.1:8765/rests.html` and
    a size of **340 × 100**.
-5. Keep the browser sources **above** the webcam in the source list, and drag each one where
+5. For the date, add a fourth **Browser** source with the URL `http://127.0.0.1:8765/date.html`
+   and a size of **340 × 100**.
+6. Keep the browser sources **above** the webcam in the source list, and drag each one where
    you want it. Use `?align=left` or `?align=right` so the content hugs that edge.
-6. Click **Start Virtual Camera**.
+7. Click **Start Virtual Camera**.
 
 ### 4. Zoom (or another call app)
 
@@ -194,10 +198,24 @@ choose **Consequence** or **Progress**, and click **Add** or press Enter. Up to 
 be active at once. A countdown stops at 0 and shows as triggered until you delete it or tick it
 back up. The menu stays open while you work, so you can make several changes in a row.
 
+### Date
+
+The **Date** section of the top-bar menu works like the time picker of a clock app: one column
+for the day and one for the month, each with a button above (next) and below (previous). Going
+past the last day of a month moves on to the 1st of the next month, and going back from the 1st
+moves to the last day of the previous month. The months wrap around from Namenloser to Praios.
+
+The year has twelve months of 30 days, Praios, Rondra, Efferd, Travia, Boron, Hesinde, Firun,
+Tsa, Phex, Peraine, Ingerimm and Rahja, followed by Namenloser with only 5 days. If you switch to
+Namenloser on a later day, the date becomes 5. Namenloser; the picker returns to your day when you
+move on to another month.
+
+The date overlay (`date.html`) and the table view show the date in the German format, e.g. "1. Efferd".
+
 ### Quit and start again
 
 **Quit Fear Tracker** at the bottom of the menu removes the top-bar button and stops the overlay
-server (the `fear-overlay` service). Fear, countdowns and settings are kept. It stays off
+server (the `fear-overlay` service). Fear, countdowns, the date and settings are kept. It stays off
 after you log in again, until you start it:
 
 ```sh
@@ -210,8 +228,8 @@ itself needs a log out and back in.
 
 ### Table view (in-person play)
 
-The table view is a full-screen page with Fear, the rests and the countdowns in large type, for a phone or
-tablet that lies on the table. It works in portrait and landscape, in Chrome and Firefox.
+The table view is a full-screen page with Fear, the date, the rests and the countdowns in large type, for a
+phone or tablet that lies on the table. It works in portrait and landscape, in Chrome and Firefox.
 
 1. In **Preferences → Table View**, turn on **Share table view**. The **Address** row and the
    top-bar menu show the address, e.g. `http://192.168.178.25:8766/`. Clicking the menu line
@@ -254,6 +272,7 @@ python3 scripts/set_fear.py --remove-countdown 1
 python3 scripts/set_fear.py --short-rest   # use up a short rest (no Fear roll)
 python3 scripts/set_fear.py --long-rest    # refill the short rests (no Fear roll)
 python3 scripts/set_fear.py --short-rests 1  # set the short rests left (0-2)
+python3 scripts/set_fear.py --date 15 Praios  # set the date (month by name or 1-13)
 python3 scripts/set_fear.py --table on  # share the table view (--table-port N, default 8766)
 python3 scripts/set_fear.py             # print the current state
 make demo                               # random walk, to preview the animations
@@ -307,6 +326,11 @@ above, plus `align` (`left` `center` `right`, default `left`; with `right`, the 
 the right) and `valign` (`top` `center` `bottom`, default `top`). The recommended size for `md` is
 **340 × 100**.
 
+**Date page** (`date.html`) accepts `theme`, `size`, `plate`, `motion`, `poll` and `bg` as
+above, plus `align` (`left` `center` `right`, default `left`) and `valign` (`top` `center`
+`bottom`, default `top`). The recommended size for `md` is **340 × 100**, which fits the longest
+month name.
+
 To shrink an overlay, use a smaller `size` rather than scaling the source down, so it stays
 sharp. If the source is too narrow, the pips wrap onto a second row. If the server is
 unreachable, the overlay keeps showing the last value.
@@ -338,7 +362,8 @@ on or off needs no restart.
   "kind": "consequence"}`, where `kind` is `consequence` or `progress`. There are at most 3.
   `"shortRests": 2` is the number of short rests left (0–2) and `"longRestAt"` the time of the
   last long rest (unix ms, 0 for none); the overlays play the long-rest animation when it
-  changes.
+  changes. `"date": {"day": 15, "month": 1}` is the date, with months from 1 (Praios) to 13
+  (Namenloser).
 - `fear.txt`: `●●●●●○○○○○○○`
 - `table.json`: `{"enabled": true, "port": 8766}`, the table-view setting. The extension
   writes it from the preferences.
@@ -402,6 +427,7 @@ server/                         fear_server.py (HTTP) and fearstate.py (file for
 overlay/overlay.html            the OBS browser-source page (single file, no build step)
 overlay/countdowns.html         the countdown browser-source page
 overlay/rests.html              the rest browser-source page
+overlay/date.html               the date browser-source page
 overlay/table.html              the table view for a phone or tablet
 scripts/                        install.sh, uninstall.sh, set_fear.py
 systemd/fear-overlay.service    optional user service for the server

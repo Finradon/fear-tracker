@@ -11,6 +11,7 @@
   set_fear.py --short-rest           use up one short rest (no Fear roll)
   set_fear.py --long-rest            take a long rest: refill the short rests (no Fear roll)
   set_fear.py --short-rests N        set the short rests left (0-2)
+  set_fear.py --date DAY MONTH       set the date, e.g. --date 15 Praios (or 1-13 for the month)
   set_fear.py --demo                 random walk every 1.5 s (Ctrl+C to stop)
   set_fear.py --init                 create the file with Fear 0 if it doesn't exist
   set_fear.py --table on|off         share the table view on the network (port: --table-port)
@@ -27,8 +28,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
 
 from fearstate import (  # noqa: E402
-    COUNTDOWN_LIMIT, DEFAULT_MAX, DEFAULT_TABLE_PORT, MAX_COUNTDOWNS, SHORT_RESTS, clamp,
-    default_state,
+    COUNTDOWN_LIMIT, DEFAULT_MAX, DEFAULT_TABLE_PORT, MAX_COUNTDOWNS, MONTHS, SHORT_RESTS, clamp,
+    days_in_month, default_state,
     default_state_dir, pip_text, read_state, read_table_config, write_state, write_table_config,
 )
 
@@ -37,6 +38,7 @@ def show(state: dict) -> None:
     print(f"Fear {state['fear']}/{state['max']}  {pip_text(state['fear'], state['max'])}")
     left = state["shortRests"]
     print(f"Short rests left {left}/{SHORT_RESTS}  {'●' * left}{'○' * (SHORT_RESTS - left)}")
+    print(f"Date {state['date']['day']}. {MONTHS[state['date']['month'] - 1]}")
     for i, c in enumerate(state["countdowns"], 1):
         print(f"  {i}. {c['name'] or 'Countdown'}: {c['value']}/{c['start']} ({c['kind']})")
 
@@ -45,6 +47,19 @@ def new_countdown(name: str, start: int, progress: bool) -> dict:
     start = clamp(start, 1, COUNTDOWN_LIMIT)
     return {"id": secrets.token_hex(4), "name": name, "start": start, "value": start,
             "kind": "progress" if progress else "consequence"}
+
+
+def parse_date(parser: argparse.ArgumentParser, day: str, month: str) -> dict:
+    names = [m.lower() for m in MONTHS]
+    if month.lower() in names:
+        m = names.index(month.lower()) + 1
+    elif month.isdecimal() and 1 <= int(month) <= len(MONTHS):
+        m = int(month)
+    else:
+        parser.error(f"no month {month!r}; use 1-{len(MONTHS)} or one of {', '.join(MONTHS)}")
+    if not day.isdecimal() or not 1 <= int(day) <= days_in_month(m):
+        parser.error(f"the day must be between 1 and {days_in_month(m)} in {MONTHS[m - 1]}")
+    return {"day": int(day), "month": m}
 
 
 DEMO_NAMES = ["Ritual completes", "Guards arrive", "The way out", "Bridge collapses"]
@@ -65,7 +80,7 @@ def demo(state_dir: Path, max_: int, interval: float) -> None:
             c = random.choice(countdowns)
             c["value"] = clamp(c["value"] - 1, 0, c["start"])
         state = write_state(state_dir, fear, max_, countdowns,
-                            state["shortRests"], state["longRestAt"])
+                            state["shortRests"], state["longRestAt"], state["date"])
         fear, countdowns = state["fear"], state["countdowns"]
         show(state)
         time.sleep(interval)
@@ -95,6 +110,8 @@ def main() -> None:
                        help=f"take a long rest: back to {SHORT_RESTS} short rests")
     rests.add_argument("--short-rests", type=int, metavar="N",
                        help=f"set the short rests left (0-{SHORT_RESTS})")
+    parser.add_argument("--date", nargs=2, metavar=("DAY", "MONTH"),
+                        help=f"set the date; MONTH is a name or 1-{len(MONTHS)}")
     parser.add_argument("--demo", action="store_true", help="random walk to exercise the overlays")
     parser.add_argument("--interval", type=float, default=1.5, help="demo step in seconds")
     parser.add_argument("--init", action="store_true",
@@ -187,7 +204,12 @@ def main() -> None:
         short_rests -= 1
         changed = True
 
-    show(write_state(state_dir, fear, max_, countdowns, short_rests, long_rest_at)
+    date = current["date"]
+    if args.date:
+        date = parse_date(parser, *args.date)
+        changed = True
+
+    show(write_state(state_dir, fear, max_, countdowns, short_rests, long_rest_at, date)
          if changed else current)
 
 

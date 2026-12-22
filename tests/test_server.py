@@ -1,6 +1,7 @@
 import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -47,9 +48,9 @@ class StateFileTests(unittest.TestCase):
         n = fearstate.normalize
         self.assertEqual(n({"fear": 20, "max": 6, "updated": 1}),
                          {"fear": 6, "max": 6, "updated": 1, "countdowns": [],
-                          "shortRests": 2, "longRestAt": 0})
+                          "shortRests": 2, "longRestAt": 0, "date": {"day": 1, "month": 1}})
         self.assertEqual(n({"fear": 3}), {"fear": 3, "max": 12, "updated": 0, "countdowns": [],
-                                          "shortRests": 2, "longRestAt": 0})
+                                          "shortRests": 2, "longRestAt": 0, "date": {"day": 1, "month": 1}})
         self.assertEqual(n({"fear": 3, "max": "x", "updated": 1.5})["max"], 12)
         self.assertEqual(n({"fear": -1, "max": 12})["fear"], 0)
 
@@ -99,6 +100,28 @@ class StateFileTests(unittest.TestCase):
         self.assertEqual(fearstate.write_state(self.dir, 3, 12, (), 7)["shortRests"], 2)
         # Without them, writes fall back to a fresh set of short rests.
         self.assertEqual(fearstate.write_state(self.dir, 3, 12)["shortRests"], 2)
+
+    def test_normalize_date(self):
+        nd = fearstate.normalize_date
+        first = {"day": 1, "month": 1}
+        self.assertEqual(nd({"day": 30, "month": 12}), {"day": 30, "month": 12})
+        self.assertEqual(nd({"day": 31, "month": 2}), {"day": 30, "month": 2})
+        self.assertEqual(nd({"day": 17, "month": 13}), {"day": 5, "month": 13})
+        self.assertEqual(nd({"day": 0, "month": 99}), {"day": 1, "month": 13})
+        for bad in [None, "x", [], {}, {"day": "3", "month": True}, {"day": 1.5, "month": None}]:
+            self.assertEqual(nd(bad), first, bad)
+
+    def test_date_roundtrip(self):
+        state = fearstate.write_state(self.dir, 3, 12, date={"day": 15, "month": 5})
+        self.assertEqual(state["date"], {"day": 15, "month": 5})
+        self.assertEqual(fearstate.read_state(self.dir), state)
+
+    def test_months_are_the_same_everywhere(self):
+        self.assertEqual(len(fearstate.MONTHS), 13)
+        for path in ["extension/fear-tracker@local/state.js", "overlay/date.html", "overlay/table.html"]:
+            text = (REPO / path).read_text(encoding="utf-8")
+            block = re.search(r"const MONTHS = \[(.*?)\]", text, re.S)[1]
+            self.assertEqual(tuple(re.findall(r"'(\w+)'", block)), fearstate.MONTHS, path)
 
     def test_old_files_without_countdowns(self):
         (self.dir / "fear.json").write_text('{"fear": 2, "max": 12, "updated": 1}')
@@ -165,7 +188,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(res.status, 200)
         self.assertEqual(res.getheader("Content-Type"), "application/json")
         self.assertEqual(json.loads(body), {"fear": 0, "max": 12, "updated": 0, "countdowns": [],
-                                            "shortRests": 2, "longRestAt": 0})
+                                            "shortRests": 2, "longRestAt": 0, "date": {"day": 1, "month": 1}})
 
     def test_state_reads_fresh_each_time(self):
         fearstate.write_state(self.dir, 4, 12)
@@ -180,7 +203,7 @@ class ServerTests(unittest.TestCase):
         (self.dir / "fear.json").write_text('{"fear": 50, "max": 8, "updated": 7}')
         self.assertEqual(json.loads(self.request("/state")[1]),
                          {"fear": 8, "max": 8, "updated": 7, "countdowns": [],
-                          "shortRests": 2, "longRestAt": 0})
+                          "shortRests": 2, "longRestAt": 0, "date": {"day": 1, "month": 1}})
 
     def test_state_includes_normalized_countdowns(self):
         (self.dir / "fear.json").write_text(json.dumps({"fear": 1, "max": 12, "updated": 7, "countdowns": [
@@ -207,6 +230,9 @@ class ServerTests(unittest.TestCase):
         res, body = self.request("/rests.html?size=lg")
         self.assertEqual(res.status, 200)
         self.assertIn(b"<title>Rests</title>", body)
+        res, body = self.request("/date.html?size=lg")
+        self.assertEqual(res.status, 200)
+        self.assertIn(b"<title>Date</title>", body)
 
     def test_head(self):
         res, body = self.request("/state", method="HEAD")
@@ -332,7 +358,7 @@ class TableViewTests(unittest.TestCase):
         self.assertEqual((res.status, res.getheader("Location")), (302, "/table.html"))
         res, _ = self.request("/?theme=frost")
         self.assertEqual(res.getheader("Location"), "/table.html?theme=frost")
-        for path in ["/overlay.html", "/countdowns.html", "/rests.html",
+        for path in ["/overlay.html", "/countdowns.html", "/rests.html", "/date.html",
                      "/../server/fear_server.py", "/x"]:
             self.assertEqual(self.request(path)[0].status, 404, path)
 
@@ -450,6 +476,17 @@ class SetFearCliTests(unittest.TestCase):
         self.assertEqual(self.state()["longRestAt"], state["longRestAt"])
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_cli("--short-rests", "3")
+
+    def test_date_command(self):
+        self.run_cli("--date", "15", "boron")
+        self.assertEqual(self.state()["date"], {"day": 15, "month": 5})
+        self.assertIn("Date 15. Boron", self.run_cli("5"))  # other changes keep the date
+        self.run_cli("--date", "5", "13")
+        self.assertEqual(self.state()["date"], {"day": 5, "month": 13})
+        for bad in [("6", "Namenloser"), ("31", "1"), ("0", "1"), ("1", "14"), ("1", "May")]:
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_cli("--date", *bad)
+        self.assertEqual(self.state()["date"], {"day": 5, "month": 13})
 
     def test_table_switch(self):
         self.run_cli("--table", "on", "--table-port", "9100")

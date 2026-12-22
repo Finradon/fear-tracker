@@ -14,6 +14,13 @@ const SHORTCUTS = [
     ['reset-fear', 'Reset Fear'],
 ];
 
+const OVERLAYS = [
+    ['Fear', 'overlay.html'],
+    ['Countdown', 'countdowns.html'],
+    ['Rest', 'rests.html'],
+    ['Date', 'date.html'],
+];
+
 function isFunctionKey(keyval) {
     return keyval >= Gdk.KEY_F1 && keyval <= Gdk.KEY_F35;
 }
@@ -63,30 +70,30 @@ export default class FearTrackerPreferences extends ExtensionPreferences {
         for (const [key, title] of SHORTCUTS)
             keysGroup.add(this._shortcutRow(window, settings, key, title));
 
-        const filesGroup = new Adw.PreferencesGroup({title: 'Output'});
+        const filesGroup = new Adw.PreferencesGroup({
+            title: 'Output',
+            description: 'The overlay URLs use the default port and need the overlay server running',
+        });
         page.add(filesGroup);
         filesGroup.add(new Adw.ActionRow({
             title: 'State files',
             subtitle: GLib.build_filenamev([GLib.get_user_config_dir(), 'fear-tracker']),
             subtitle_selectable: true,
         }));
-        filesGroup.add(new Adw.ActionRow({
-            title: 'Fear overlay URL',
-            subtitle: 'http://127.0.0.1:8765/overlay.html (default port, server must be running)',
-            subtitle_selectable: true,
-        }));
-        filesGroup.add(new Adw.ActionRow({
-            title: 'Countdown overlay URL',
-            subtitle: 'http://127.0.0.1:8765/countdowns.html',
-            subtitle_selectable: true,
-        }));
+        for (const [title, file] of OVERLAYS) {
+            filesGroup.add(new Adw.ActionRow({
+                title: `${title} overlay URL`,
+                subtitle: `http://127.0.0.1:8765/${file}`,
+                subtitle_selectable: true,
+            }));
+        }
     }
 
     _tableGroup(settings) {
         const group = new Adw.PreferencesGroup({
             title: 'Table View',
-            description: 'A full-screen overview of Fear and countdowns for a phone or tablet ' +
-                'on the table, when you play in person. The overlay server shares it on your ' +
+            description: 'A full-screen overview of Fear, the date, rests and countdowns for a phone or ' +
+                'tablet on the table, when you play in person. The overlay server shares it on your ' +
                 'local network while this is on.',
         });
 

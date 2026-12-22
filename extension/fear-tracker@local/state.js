@@ -13,6 +13,10 @@ export const MAX_COUNTDOWNS = 3;
 export const COUNTDOWN_LIMIT = 30;
 export const NAME_LIMIT = 32;
 export const SHORT_RESTS = 2; // short rests allowed per long rest
+export const MONTHS = [
+    'Praios', 'Rondra', 'Efferd', 'Travia', 'Boron', 'Hesinde', 'Firun',
+    'Tsa', 'Phex', 'Peraine', 'Ingerimm', 'Rahja', 'Namenloser',
+];
 
 const COUNTDOWN_ID = /^[A-Za-z0-9_-]{1,16}$/;
 
@@ -24,6 +28,26 @@ export function clamp(value, lo, hi) {
 
 export function pipText(fear, max) {
     return '●'.repeat(fear) + '○'.repeat(max - fear);
+}
+
+/**
+ * Every month has 30 days, except the thirteenth (Namenloser) with 5.
+ *
+ * @param {number} month - 1 to 13
+ */
+export function daysInMonth(month) {
+    return month === MONTHS.length ? 5 : 30;
+}
+
+/**
+ * Return a valid {day, month} (both 1-based); anything unusable becomes 1.
+ *
+ * @param {*} raw - parsed JSON
+ */
+export function normalizeDate(raw) {
+    const month = Number.isInteger(raw?.month) ? clamp(raw.month, 1, MONTHS.length) : 1;
+    const day = Number.isInteger(raw?.day) ? clamp(raw.day, 1, daysInMonth(month)) : 1;
+    return {day, month};
 }
 
 /**
@@ -58,7 +82,7 @@ export function normalizeCountdowns(raw) {
 
 /**
  * Validate a parsed fear.json object. Returns {fear, max, updated, countdowns,
- * shortRests, longRestAt} with clamped values, or null if the object is unusable.
+ * shortRests, longRestAt, date} with clamped values, or null if the object is unusable.
  * shortRests is how many short rests are left before a long rest is due;
  * longRestAt is the time (unix ms) of the last long rest, 0 if none was taken.
  *
@@ -76,6 +100,7 @@ export function normalize(raw) {
         shortRests: Number.isInteger(raw.shortRests)
             ? clamp(raw.shortRests, 0, SHORT_RESTS) : SHORT_RESTS,
         longRestAt: Number.isInteger(raw.longRestAt) && raw.longRestAt > 0 ? raw.longRestAt : 0,
+        date: normalizeDate(raw.date),
     };
 }
 
@@ -123,10 +148,10 @@ export class FearStore {
      * Persist a new state. Writes are serialized and coalesced, so rapid
      * key presses never interleave and the last value always wins.
      *
-     * @param {object} state - {fear, max, countdowns, shortRests, longRestAt}
+     * @param {object} state - {fear, max, countdowns, shortRests, longRestAt, date}
      */
-    save({fear, max, countdowns, shortRests, longRestAt}) {
-        this._pending = {fear, max, updated: Date.now(), countdowns, shortRests, longRestAt};
+    save({fear, max, countdowns, shortRests, longRestAt, date}) {
+        this._pending = {fear, max, updated: Date.now(), countdowns, shortRests, longRestAt, date};
         if (!this._writing)
             this._flush().catch(e => console.error(`fear-tracker: write failed: ${e.message}`));
     }

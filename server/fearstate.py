@@ -16,6 +16,8 @@ MAX_COUNTDOWNS = 3
 COUNTDOWN_LIMIT = 30
 NAME_LIMIT = 32
 SHORT_RESTS = 2  # short rests allowed per long rest
+MONTHS = ("Praios", "Rondra", "Efferd", "Travia", "Boron", "Hesinde", "Firun",
+          "Tsa", "Phex", "Peraine", "Ingerimm", "Rahja", "Namenloser")
 COUNTDOWN_ID = re.compile(r"[A-Za-z0-9_-]{1,16}")
 JSON_NAME = "fear.json"
 TXT_NAME = "fear.txt"
@@ -32,7 +34,7 @@ def default_state_dir() -> Path:
 
 def default_state() -> dict:
     return {"fear": 0, "max": DEFAULT_MAX, "updated": 0, "countdowns": [],
-            "shortRests": SHORT_RESTS, "longRestAt": 0}
+            "shortRests": SHORT_RESTS, "longRestAt": 0, "date": normalize_date(None)}
 
 
 def _is_int(value) -> bool:
@@ -70,9 +72,22 @@ def normalize_countdowns(raw) -> list:
     return result
 
 
+def days_in_month(month: int) -> int:
+    """Every month (1-13) has 30 days, except the thirteenth (Namenloser) with 5."""
+    return 5 if month == len(MONTHS) else 30
+
+
+def normalize_date(raw) -> dict:
+    """Return a valid {day, month} (both 1-based); anything unusable becomes 1."""
+    raw = raw if isinstance(raw, dict) else {}
+    day, month = raw.get("day"), raw.get("month")
+    month = clamp(month, 1, len(MONTHS)) if _is_int(month) else 1
+    return {"day": clamp(day, 1, days_in_month(month)) if _is_int(day) else 1, "month": month}
+
+
 def normalize(raw) -> dict | None:
-    """Return a clamped {fear, max, updated, countdowns, shortRests, longRestAt} dict,
-    or None if unusable.
+    """Return a clamped {fear, max, updated, countdowns, shortRests, longRestAt, date}
+    dict, or None if unusable.
 
     shortRests is how many short rests are left before a long rest is due (0-2);
     longRestAt is the time (unix ms) of the last long rest, 0 if none was taken.
@@ -90,6 +105,7 @@ def normalize(raw) -> dict | None:
         "countdowns": normalize_countdowns(raw.get("countdowns")),
         "shortRests": clamp(short_rests, 0, SHORT_RESTS) if _is_int(short_rests) else SHORT_RESTS,
         "longRestAt": long_rest_at if _is_int(long_rest_at) and long_rest_at > 0 else 0,
+        "date": normalize_date(raw.get("date")),
     }
 
 
@@ -147,7 +163,8 @@ def write_table_config(state_dir: Path, enabled: bool, port: int = DEFAULT_TABLE
 
 
 def write_state(state_dir: Path, fear: int, max_: int, countdowns=(),
-                short_rests: int = SHORT_RESTS, long_rest_at: int = 0) -> dict:
+                short_rests: int = SHORT_RESTS, long_rest_at: int = 0,
+                date: dict | None = None) -> dict:
     """Clamp and atomically write fear.json and fear.txt. Returns the state."""
     max_ = clamp(max_, 1, MAX_LIMIT)
     state = {
@@ -157,6 +174,7 @@ def write_state(state_dir: Path, fear: int, max_: int, countdowns=(),
         "countdowns": normalize_countdowns(list(countdowns)),
         "shortRests": clamp(short_rests, 0, SHORT_RESTS),
         "longRestAt": max(0, long_rest_at),
+        "date": normalize_date(date),
     }
     state_dir.mkdir(parents=True, exist_ok=True)
     _write_atomic(state_dir / JSON_NAME, json.dumps(state, separators=(",", ":")) + "\n")
